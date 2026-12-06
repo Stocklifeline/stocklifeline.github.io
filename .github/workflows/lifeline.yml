@@ -23,6 +23,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Install PDF reader (for Congress filings)
+        run: sudo apt-get install -y -qq poppler-utils >/dev/null
       - name: Trade
         env:
           ALPACA_KEY: ${{ secrets.ALPACA_KEY }}

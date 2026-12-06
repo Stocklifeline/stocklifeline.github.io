@@ -1,5 +1,7 @@
 # Lifeline 📈
 
+A little worker on the dashboard shows what the bot is doing: working, off the clock, or stopped.
+
 An AI trader that lives on its money. It trades a **paper** (pretend-money) Alpaca account at **real, live market prices**.
 The more money it has lost, the smaller it bets. If it ever loses half, it sells everything and stops for good.
 
@@ -10,6 +12,13 @@ The more money it has lost, the smaller it bets. If it ever loses half, it sells
 - **Scans the market** every 30 min for the most-active stocks and biggest movers and adds the best ones to its watchlist.
 - **Reads the news** every 10 min (Alpaca's live news feed). With a Claude API key, Claude rates each headline;
   otherwise a keyword check is used. Bad news blocks buys and can trigger an exit.
+- **Time Machine**: before every day trade it checks how that exact setup did on that stock over the last
+  60 real trading days, and skips setups that have been losing. It also replays the rest of the day 2,000 times
+  from the stock's own past candles and shows the odds. Every trade on the dashboard shows what it found.
+- **Congress tracker**: each morning it reads new stock-trade disclosures from House members and watches what
+  they bought. Their filings arrive up to 45 days late, so it only trades those stocks if its own rules fire.
+- **Backtest**: Actions tab → **Backtest** → Run workflow. Replays the strategy on past real days and puts the
+  results at `<your site>/backtest.html`, next to what just holding SPY would have done.
 - **Long holds** (optional): near the close it can hold up to 2 ETFs in strong 3-month uptrends, capped at 40% of
   its money, with an 8% stop loss.
 - **Safety rules**: ~1% max loss per trade, max 25% in one day trade, stops for the day if down 2%, won't buy when

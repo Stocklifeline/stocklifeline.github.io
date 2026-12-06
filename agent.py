@@ -20,6 +20,8 @@ import config
 import dashboard
 from broker import Alpaca, AlpacaError
 from news import NewsDesk
+import timemachine
+import congress
 
 ET = ZoneInfo("America/New_York")
 
@@ -63,6 +65,8 @@ class Trader:
         self.news = NewsDesk(broker, state)
         self.minute = {}     # sym -> list of today's 1-min bars
         self.avg_vol = {}    # sym -> average daily volume (last 20 days)
+        self.hist = {}       # sym -> Time Machine history (past sessions + results)
+        self.pooled = timemachine.summarize([])
         self.last_news = self.last_scan = self.last_curve = self.last_sync = 0.0
         self.now = datetime.now(ET)
         self.close_min = 390  # minutes after 9:30 that the market closes (less on half days)
@@ -161,13 +165,39 @@ class Trader:
                          "swing_done": False, "watch": list(config.DAY_WATCHLIST), "scanned": {},
                          "weak_logged": 0}
         self.s["days"].setdefault(today, {"start": round(self.equity(), 2), "end": None, "pnl": 0.0})
+        if config.CONGRESS_ENABLED:
+            self.congress_picks()
         self.log("status", f"New day. ${self.equity():,.2f} ({self.health() - 1:+.1%} all-time). "
                            f"Bet size: {self.caution():.0%} of normal.")
+
+    def congress_picks(self):
+        """Reads new Congress trade disclosures and watches (never blindly buys) what members bought."""
+        try:
+            congress.refresh(self.s, self.log)
+        except Exception as e:
+            self.log("error", f"Congress tracker failed: {e}")
+            return
+        day, added = self.s["day"], []
+        picks = [p for p in congress.recent_buys(self.s, config.CONGRESS_WATCH_DAYS) if p[0] not in day["watch"]]
+        prices = self.b.latest_prices([p[0] for p in picks[:15]]) if picks else {}
+        for tk, n, members in picks[:15]:
+            if len(added) >= config.CONGRESS_MAX_WATCH:
+                break
+            if prices.get(tk, 0) < config.MIN_PRICE or not self.b.tradable(tk):
+                continue
+            who = members[0] + (f" +{len(members) - 1} more" if len(members) > 1 else "")
+            day["watch"].append(tk)
+            day["scanned"][tk] = f"Congress: bought by {who}"
+            added.append(f"{tk} ({who})")
+        if added:
+            self.log("congress", "Watching stocks Congress members recently disclosed buying: " + ", ".join(added)
+                     + ". Their filings are weeks late, so it only trades these if its own rules fire.")
 
     def scan_market(self):
         """Hunts for stocks where big money is moving today: most active + biggest gainers."""
         day = self.s["day"]
-        if len(day["scanned"]) >= config.MAX_SCANNED:
+        scanned = lambda: sum(1 for v in day["scanned"].values() if not v.startswith("Congress"))
+        if scanned() >= config.MAX_SCANNED:
             return
         try:
             gainers = {s: (pct, px) for s, pct, px in self.b.movers(30)}
@@ -180,7 +210,7 @@ class Trader:
         prices = self.b.latest_prices(cands) if cands else {}
         added = []
         for s in cands:
-            if len(day["scanned"]) >= config.MAX_SCANNED:
+            if scanned() >= config.MAX_SCANNED:
                 break
             if prices.get(s, 0) < config.MIN_PRICE or not self.b.tradable(s):
                 continue
@@ -196,7 +226,7 @@ class Trader:
             self.log("scan", "Added to watchlist: " + ", ".join(added))
 
     # ---------------------------------------------------------------- trading
-    def open_trade(self, kind, sym, dollars, price, why, stop=None, target=None, news=None, levels=None):
+    def open_trade(self, kind, sym, dollars, price, why, stop=None, target=None, news=None, levels=None, odds=None):
         qty = round(dollars / price, 4)
         if qty * price < 5:
             return False
@@ -216,7 +246,7 @@ class Trader:
         self.s["open"][f"{kind}:{sym}"] = {
             "kind": kind, "sym": sym, "qty": q, "entry": px, "entry_time": self.now.strftime("%Y-%m-%d %H:%M"),
             "stop": stop, "target": target, "init_stop": stop, "why": why, "news": news or [],
-            "levels": levels or {}, "breakeven": False}
+            "levels": levels or {}, "breakeven": False, "odds": odds}
         self.s["prices"][sym] = px
         label = "Day trade" if kind == "day" else "Long hold"
         risk = f" Stop ${stop:.2f}, target ${target:.2f}." if stop else ""
@@ -246,7 +276,8 @@ class Trader:
              "exit_time": self.now.strftime("%Y-%m-%d %H:%M"), "pnl": round(pnl, 2),
              "pnl_pct": round((px / p["entry"] - 1) * 100, 2), "r": round(pnl / risk, 2) if risk else None,
              "why_in": p["why"], "why_out": reason, "news": p["news"], "levels": p["levels"],
-             "stop": p.get("init_stop"), "target": p.get("target"), "chart": self.trade_chart(p)}
+             "stop": p.get("init_stop"), "target": p.get("target"), "odds": p.get("odds"),
+             "chart": self.trade_chart(p)}
         self.s["trades"].append(t)
         del self.s["open"][key]
         d = self.s["days"].setdefault(self.now.strftime("%Y-%m-%d"), {"start": None, "end": None, "pnl": 0.0})
@@ -295,6 +326,7 @@ class Trader:
             else:
                 if px <= p["entry"] * (1 - config.SWING_STOP):
                     reason = f"Long hold fell {config.SWING_STOP:.0%} below what I paid. Stop loss."
+                    self.s.setdefault("cooldown", {})[p["sym"]] = (self.now + timedelta(days=10)).strftime("%Y-%m-%d")
             if reason:
                 self.close_trade(key, reason)
 
@@ -315,35 +347,70 @@ class Trader:
         for sym in day["watch"]:
             if sym in day["traded"] or f"day:{sym}" in self.s["open"]:
                 continue
-            snap = self.snapshot(sym)
-            if not snap:
+            b5 = timemachine.to_5min(self.minute.get(sym) or [], self.now)
+            if not b5:
                 continue
-            c, orh = snap["close"], snap["or_high"]
-            if not (c > orh and c > snap["vwap"] and c <= orh * 1.01 and snap["rvol"] >= config.MIN_RVOL):
+            sig = timemachine.orb_signal(b5, len(b5) - 1)
+            if not sig:
+                continue
+            snap = self.snapshot(sym)
+            if not snap or snap["rvol"] < config.MIN_RVOL:
                 continue
             ns, arts = self.news.for_symbol(sym)
             if ns < 0:
                 continue
-            stop = max((orh + snap["or_low"]) / 2, c * 0.975)
-            if (c - stop) / c < 0.002:
+            # --- Time Machine: does this exact rule actually work on this stock lately?
+            ok, st, scope, tm_text = timemachine.verdict(self.hist_stats(sym), self.pooled)
+            if not ok:
+                self.log("think", f"Time Machine said no to {sym}'s breakout. {tm_text}")
+                day["traded"].append(sym)   # one look per stock per day, same as in the history test
                 continue
-            cands.append((snap["rvol"] + ns, sym, snap, stop, ns, arts))
-        cands.sort(reverse=True)
+            mc = timemachine.monte_carlo(self.hist.get(sym, {}).get("sessions", {}), timemachine.minute_of(b5[-1]["t"]),
+                                         sig["entry"], sig["stop"], sig["target"], runs=config.TM_SIM_RUNS)
+            cands.append((snap["rvol"] + ns + st["avg_r"], sym, sig, snap, ns, arts,
+                          {"history": st, "scope": scope, "text": tm_text, "sim": mc}))
+        cands.sort(key=lambda x: x[0], reverse=True)
         slots = config.MAX_OPEN_DAY - len(open_day)
-        for _, sym, snap, stop, ns, arts in cands[:slots]:
+        for _, sym, sig, snap, ns, arts, odds in cands[:slots]:
             eq = self.equity()
             risk_dollars = eq * config.RISK_PER_TRADE * self.caution() * (1.25 if ns >= 2 else 1.0)
-            per_share = snap["close"] - stop
-            dollars = min(risk_dollars / per_share * snap["close"], eq * config.MAX_POSITION, self.s["cash"] - 1)
+            per_share = sig["entry"] - sig["stop"]
+            dollars = min(risk_dollars / per_share * sig["entry"], eq * config.MAX_POSITION, self.s["cash"] - 1)
             news_txt = (f" News is positive ({ns:+d}): \"{arts[0]['headline']}\"." if ns > 0 and arts
                         else " No bad news.")
-            why = (f"Broke above its opening-range high (${snap['or_high']:.2f}) on {snap['rvol']:.1f}x normal volume "
-                   f"(big money moving it), trading above VWAP ${snap['vwap']:.2f}.{news_txt}")
-            levels = {"or_high": snap["or_high"], "or_low": snap["or_low"], "vwap": round(snap["vwap"], 4)}
-            if self.open_trade("day", sym, dollars, snap["close"], why, stop=stop,
+            sim = odds["sim"]
+            sim_txt = (f" Simulation (2,000 replays of today): target first {sim['target_pct']}%, stop first "
+                       f"{sim['stop_pct']}%." if sim else "")
+            why = (f"5-minute candle closed above its opening-range high (${sig['or_high']:.2f}) on {snap['rvol']:.1f}x "
+                   f"normal volume (big money moving it), above VWAP ${sig['vwap']:.2f}.{news_txt} {odds['text']}{sim_txt}")
+            levels = {"or_high": sig["or_high"], "or_low": sig["or_low"], "vwap": round(sig["vwap"], 4)}
+            if self.open_trade("day", sym, dollars, self.price(sym) or sig["entry"], why, stop=sig["stop"],
                                news=[{"h": a["headline"], "s": a["score"], "u": a["url"]} for a in arts[:3]],
-                               levels=levels):
+                               levels=levels, odds=odds):
                 day["traded"].append(sym)
+
+    # ---------------------------------------------------------------- Time Machine history
+    def load_history(self, syms):
+        need = [s for s in syms if s not in self.hist]
+        if not need:
+            return
+        start = (self.now - timedelta(days=int(config.TM_LOOKBACK_DAYS * 1.5) + 5)).strftime("%Y-%m-%d")
+        end = self.today_open_utc().strftime("%Y-%m-%dT%H:%M:%SZ")
+        try:
+            raw = self.b.bars(need, "5Min", start, end)
+        except AlpacaError as e:
+            self.log("error", f"Time Machine couldn't load history: {e}")
+            return
+        for s in need:
+            sess = timemachine.sessions_from(raw.get(s, []))
+            keep = sorted(sess)[-config.TM_LOOKBACK_DAYS:]
+            sess = {d: sess[d] for d in keep}
+            self.hist[s] = {"sessions": sess, "results": timemachine.history(sess)}
+        allres = [r for h in self.hist.values() for r in h["results"]]
+        self.pooled = timemachine.summarize(allres)
+
+    def hist_stats(self, sym):
+        return timemachine.summarize(self.hist.get(sym, {}).get("results", []))
 
     def check_daily_loss(self):
         day = self.s["day"]
@@ -389,8 +456,12 @@ class Trader:
             if r not in keep:
                 keep.append(r)
         budget = self.equity() * config.SWING_MAX * self.caution()
+        cool = self.s.get("cooldown", {})
         for mom, s, sma, last in keep:
             if s in held:
+                continue
+            if cool.get(s, "") > self.now.strftime("%Y-%m-%d"):
+                self.log("think", f"Skipping {s} as a long hold: it hit its stop loss recently. Waiting until {cool[s]}.")
                 continue
             dollars = min(budget / config.SWING_HOLDINGS, self.s["cash"] - 1)
             why = (f"Up {mom:.1%} over 3 months and above its 100-day average (${sma:.2f}): a steady uptrend "
@@ -431,6 +502,7 @@ class Trader:
             except Exception as e:
                 self.log("error", f"News check failed: {e}")
         self.load_avg_volume(watch)
+        self.load_history(watch)
         self.update_minute_bars(watch)
         self.s["prices"].update(self.b.latest_prices(sorted(set(watch) | set(open_syms))))
 

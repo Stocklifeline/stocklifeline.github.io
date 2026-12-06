@@ -30,6 +30,17 @@ FLATTEN_AT = "15:50"
 DAILY_LOSS_LIMIT = 0.02  # down 2% on the day -> closes everything, done for the day
 MIN_RVOL = 1.3           # needs above-normal volume (signs of big money moving the stock)
 
+# ---------- Time Machine (checks the odds before every day trade)
+TM_LOOKBACK_DAYS = 60    # past trading sessions it studies for each stock
+TM_MIN_SAMPLES = 8       # needs at least this many past signals to judge a stock on its own
+TM_MIN_AVG_R = 0.0       # skips a trade if the setup has averaged a loss on that stock (in units of risk)
+TM_SIM_RUNS = 2000       # simulated replays of the rest of the day
+
+# ---------- Congress tracker (House members' stock-trade disclosures)
+CONGRESS_ENABLED = True
+CONGRESS_WATCH_DAYS = 14   # stocks bought by a member and disclosed in the last 14 days get watched
+CONGRESS_MAX_WATCH = 3     # at most this many Congress picks added to the day watchlist
+
 # ---------- Longer holds ("swing"), checked once a day near the close
 SWING_ENABLED = True
 SWING_WATCHLIST = ["SPY", "QQQ", "IWM", "DIA", "XLK", "XLF", "XLE", "XLV", "GLD", "TLT"]

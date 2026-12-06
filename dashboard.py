@@ -20,6 +20,9 @@ def write(state, path):
         "log": state["log"][-250:], "today": state["day"].get("date"),
         "watch": state["day"].get("watch", []), "scanned": state["day"].get("scanned", {}),
         "swing_stop": config.SWING_STOP,
+        "title": state.get("title", "Lifeline"), "note": state.get("note"),
+        "congress": state.get("congress", {}).get("trades", [])[:120],
+        "congress_checked": state.get("congress", {}).get("checked"),
         "updated": datetime.now(ZoneInfo("America/New_York")).strftime("%b %d, %I:%M %p ET"),
     }
     blob = json.dumps(data, separators=(",", ":")).replace("</", "<\\/")
@@ -42,7 +45,7 @@ h1{font-size:22px;margin:0}.mute{color:var(--mute)}.small{font-size:12.5px}
 .stats{display:grid;grid-template-columns:repeat(2,1fr);gap:12px}@media(min-width:620px){.stats{grid-template-columns:repeat(4,1fr)}}
 .stat .v{font-size:22px;font-weight:700}.stat .l{font-size:12px;color:var(--mute)}
 .bar{height:14px;background:#1d2430;border-radius:7px;overflow:hidden;margin-top:12px}.fill{height:100%;border-radius:7px}
-.win{color:var(--win)}.loss{color:var(--loss)}
+.win{color:var(--win)}.loss{color:var(--loss)}.row .win,.row .loss,.v{white-space:nowrap}
 .tabs{display:flex;gap:6px;overflow-x:auto;margin:16px 0 8px;scrollbar-width:none}
 .tab{padding:7px 13px;border-radius:20px;background:var(--card);border:1px solid var(--line);color:var(--mute);white-space:nowrap;cursor:pointer;font-size:14px}
 .tab.on{background:var(--accent);border-color:var(--accent);color:#06101f;font-weight:600}
@@ -60,6 +63,18 @@ h1{font-size:22px;margin:0}.mute{color:var(--mute)}.small{font-size:12.5px}
 .why{background:#0f141c;border-radius:10px;padding:10px 12px;margin:8px 0;font-size:14px}
 a{color:var(--accent)}svg text{font-family:inherit}.close{float:right;font-size:26px;line-height:1;cursor:pointer;color:var(--mute);padding:0 4px}
 .empty{color:var(--mute);padding:16px 4px;text-align:center}
+.worker{display:flex;gap:14px;align-items:center}.worker svg{width:46%;max-width:230px;flex:none}
+.bubble{background:#0f141c;border:1px solid var(--line);border-radius:12px;padding:9px 11px;font-size:13.5px;position:relative}
+@keyframes type{0%,100%{transform:translateY(0)}50%{transform:translateY(-3px)}}
+@keyframes type2{0%,100%{transform:translateY(-3px)}50%{transform:translateY(0)}}
+@keyframes blink{0%,92%,100%{transform:scaleY(1)}95%{transform:scaleY(.1)}}
+@keyframes zz{0%{opacity:0;transform:translate(0,0)}30%{opacity:1}100%{opacity:0;transform:translate(14px,-26px)}}
+@keyframes flick{0%,100%{opacity:1}50%{opacity:.75}}
+@keyframes bob{0%,100%{transform:translateY(0)}50%{transform:translateY(1.5px)}}
+.armL{animation:type .28s infinite;transform-box:fill-box}.armR{animation:type2 .28s infinite;transform-box:fill-box}
+.eyes{animation:blink 4s infinite;transform-origin:center;transform-box:fill-box}.zz{animation:zz 2.4s infinite}
+.scr{animation:flick 1.6s infinite}.body{animation:bob 2.4s infinite}
+.sleep .armL,.sleep .armR,.stopped .armL,.stopped .armR{animation:none}
 </style></head><body>
 <div id="app"></div>
 <div id="modal" onclick="if(event.target.id==='modal')closeM()"><div id="sheet"></div></div>
@@ -97,14 +112,16 @@ function lineChart(pts, opts) {
 }
 
 function header() {
+  const bt = D.title !== "Lifeline";
   const pnl = D.equity - D.lifeline, ret = pnl / D.lifeline * 100;
-  return `<h1>📈 Lifeline <span class="mute small">paper trading · real market</span></h1>
-  <div class="mute small">Started ${esc(D.born || "—")} · updated ${esc(D.updated)}</div>
+  return `<h1>📈 ${esc(D.title)} <span class="mute small">${bt ? "replay of past real days" : "paper trading · real market"}</span></h1>
+  <div class="mute small">${bt ? "First day " : "Started "}${esc(D.born || "—")} · updated ${esc(D.updated)} · <a href="${bt ? "index.html" : "backtest.html"}">${bt ? "← live bot" : "backtest →"}</a></div>
+  ${D.note ? `<div class="card" style="font-size:14px">${esc(D.note)}</div>` : ""}
   ${D.alive ? "" : `<div class="card" style="border-color:var(--loss)"><b class="loss">Stopped trading</b> <span class="mute small">on ${esc(D.died)} after losing half its money.</span></div>`}
   <div class="card"><div class="stats">
     <div class="stat"><div class="l">Money</div><div class="v">${money(D.equity)}</div></div>
     <div class="stat"><div class="l">Return</div><div class="v ${cls(ret)}">${ret >= 0 ? "+" : ""}${ret.toFixed(2)}%</div></div>
-    <div class="stat"><div class="l">Today</div><div class="v ${cls(todayPnl)}">${money(todayPnl, 1)}</div></div>
+    ${bt ? `<div class="stat"><div class="l">Days tested</div><div class="v">${Object.keys(D.days).length}</div></div>` : `<div class="stat"><div class="l">Today</div><div class="v ${cls(todayPnl)}">${money(todayPnl, 1)}</div></div>`}
     <div class="stat"><div class="l">All-time P&L</div><div class="v ${cls(pnl)}">${money(pnl, 1)}</div></div>
     <div class="stat"><div class="l">Win rate</div><div class="v">${D.trades.length ? Math.round(wins / D.trades.length * 100) + "%" : "—"}</div></div>
     <div class="stat"><div class="l">Trades</div><div class="v">${D.trades.length}</div></div>
@@ -113,6 +130,53 @@ function header() {
   </div></div>`;
 }
 
+
+function marketOpenNow() {
+  const p = new Intl.DateTimeFormat("en-US", {timeZone: "America/New_York", weekday: "short", hour: "numeric", minute: "numeric", hour12: false}).formatToParts(new Date());
+  const g = k => p.find(x => x.type === k).value, m = (+g("hour") % 24) * 60 + +g("minute");
+  return !["Sat", "Sun"].includes(g("weekday")) && m >= 570 && m < 960;
+}
+function worker() {
+  if (D.title !== "Lifeline") return "";
+  const mode = !D.alive ? "stopped" : marketOpenNow() ? "work" : "sleep";
+  const up = todayPnl >= 0, col = up ? "#2fbf71" : "#ef4f5a";
+  const last = D.log.slice().reverse().find(e => !["status"].includes(e.kind));
+  const say = mode === "stopped" ? "Out of money. I'm done trading for good."
+    : mode === "sleep" ? (D.trades.length ? `Market's closed. Resting up. ${todayPnl ? "Today: " + money(todayPnl, 1) + "." : ""}` : "Market's closed. Resting up for the next trading day.")
+    : last ? last.text : "Watching the market...";
+  const mouth = mode === "stopped" || (!up && mode === "work") ? "M-5 6 Q0 2 5 6" : "M-5 4 Q0 8 5 4";
+  const chart = up ? "8,40 18,34 28,37 38,26 48,29 58,18 68,20 78,10" : "8,12 18,18 28,15 38,26 48,23 58,32 68,30 78,40";
+  return `<div class="card"><div class="worker ${mode === "work" ? "" : mode}">
+  <svg viewBox="0 0 220 170" aria-label="Lifeline worker">
+    <rect x="0" y="150" width="220" height="20" fill="#141922"/>
+    <rect x="70" y="112" width="150" height="8" rx="2" fill="#5b4632"/><rect x="200" y="120" width="8" height="32" fill="#4a3928"/>
+    <g class="${mode === "work" ? "scr" : ""}"><rect x="112" y="44" width="92" height="62" rx="5" fill="#222a36" stroke="#3a4352" stroke-width="3"/>
+      <rect x="117" y="49" width="82" height="52" rx="2" fill="${mode === "stopped" ? "#05070a" : mode === "sleep" ? "#0b1a14" : "#0a1d16"}"/>
+      ${mode === "stopped" ? "" : `<g transform="translate(117,50)" opacity="${mode === "sleep" ? .35 : 1}"><polyline points="${chart}" fill="none" stroke="${col}" stroke-width="2.5" stroke-linejoin="round"/>
+      <text x="6" y="47" fill="${col}" font-size="8" font-weight="700">${money(todayPnl, 1)}</text></g>`}</g>
+    <rect x="152" y="106" width="12" height="8" fill="#3a4352"/><rect x="100" y="108" width="54" height="5" rx="2" fill="#2c3440"/>
+    <rect x="22" y="128" width="46" height="8" rx="3" fill="#30384a"/><rect x="42" y="136" width="5" height="16" fill="#30384a"/>
+    <rect x="16" y="78" width="10" height="54" rx="4" fill="#30384a"/>
+    <g class="body" ${mode === "sleep" ? 'transform="rotate(6 50 110)"' : ""}>
+      <rect x="28" y="82" width="38" height="46" rx="12" fill="#7aa7ff"/>
+      <rect x="46" y="124" width="40" height="10" rx="5" fill="#2b3a5a"/><rect x="80" y="124" width="9" height="26" rx="4" fill="#2b3a5a"/>
+      <g transform="translate(48,${mode === "sleep" ? 70 : 64})">
+        <circle r="17" fill="#f1c7a0"/><path d="M-17 -3 Q-16 -20 0 -19 Q16 -20 17 -4 Q10 -12 0 -11 Q-10 -12 -17 -3Z" fill="#2a2018"/>
+        ${mode === "sleep" ? '<path d="M1 -1 h6 M10 -1 h5" stroke="#2a2018" stroke-width="2" stroke-linecap="round"/>'
+          : `<g class="eyes"><circle cx="5" cy="-1" r="2" fill="#2a2018"/><circle cx="12" cy="-1" r="2" fill="#2a2018"/></g>`}
+        <path d="${mouth}" transform="translate(8,4)" fill="none" stroke="#2a2018" stroke-width="1.8" stroke-linecap="round"/>
+        ${!up && mode === "work" ? '<path d="M-12 -8 q-3 5 0 7 q3 -2 0 -7z" fill="#7fd0ff"/>' : ""}
+      </g>
+      <rect class="armL" x="58" y="94" width="44" height="9" rx="4.5" fill="#6993e6"/>
+      <rect class="armR" x="56" y="102" width="46" height="9" rx="4.5" fill="#7aa7ff"/>
+    </g>
+    ${mode === "sleep" ? '<g fill="#8a94a6" font-weight="700"><text class="zz" x="66" y="48" font-size="12">z</text><text class="zz" x="72" y="40" font-size="15" style="animation-delay:.8s">z</text><text class="zz" x="78" y="32" font-size="18" style="animation-delay:1.6s">Z</text></g>' : ""}
+    <rect x="186" y="98" width="12" height="14" rx="2" fill="#e8edf4"/><path d="M198 101 q5 0 5 4 q0 4 -5 4" fill="none" stroke="#e8edf4" stroke-width="2"/>
+  </svg>
+  <div style="flex:1"><div class="mute small" style="margin-bottom:5px">${mode === "work" ? "🟢 Working" : mode === "sleep" ? "🌙 Off the clock" : "⚫ Stopped"}${mode === "work" ? ` · watching ${D.watch.length} stocks · ${D.open.length} open` : ""}</div>
+    <div class="bubble">${esc(say)}</div></div>
+  </div></div>`;
+}
 function moneyChart() {
   const pts = D.curve.map(c => [c[0].slice(5, 10), c[1]]);
   const marks = D.trades.map(t => ({i: D.curve.findIndex(c => c[0] >= t.exit_time), color: t.pnl >= 0 ? "var(--win)" : "var(--loss)", onclick: `openTrade(${t.id})`}));
@@ -164,13 +228,32 @@ function tabOpen() {
   if (D.watch.length) s += `<div class="mute small" style="margin:14px 4px 4px">Watching today: ${D.watch.map(w => esc(w) + (D.scanned[w] ? "*" : "")).join(", ")}${Object.keys(D.scanned).length ? " <br>* found by scanning for unusual activity" : ""}</div>`;
   return s;
 }
-const ICON = {buy: "🟢", win: "✅", loss: "🔻", think: "💭", news: "📰", scan: "🔭", status: "📊", birth: "🚀", death: "🛑", error: "⚠️"};
+const ICON = {buy: "🟢", win: "✅", loss: "🔻", think: "💭", news: "📰", scan: "🔭", status: "📊", birth: "🚀", death: "🛑", congress: "🏛️", error: "⚠️"};
+function tabCongress() {
+  const picks = Object.entries(D.scanned).filter(([, v]) => v.startsWith("Congress"));
+  let s = `<div class="mute small" style="margin:0 4px 8px">Stock trades House members disclosed. They can report up to 45 days late, so Lifeline only <b>watches</b> what they bought and trades it only if its own rules fire.${D.congress_checked ? " Last checked " + esc(D.congress_checked) + "." : ""}</div>`;
+  if (picks.length) s += `<div class="chips" style="margin:0 4px 8px">${picks.map(([k, v]) => `<span class="chip on">${esc(k)} · ${esc(v.replace("Congress: ", ""))}</span>`).join("")}</div>`;
+  if (!D.congress.length) return s + `<div class="empty">No new filings read yet. It checks every trading morning.</div>`;
+  return s + D.congress.map(r => { const late = r.trade_date && r.filed ? Math.round((new Date(r.filed) - new Date(r.trade_date)) / 864e5) : null;
+    return `<div class="row" style="cursor:default"><div><span class="sym">${esc(r.ticker)}</span>
+      <span class="badge" style="background:${r.type === "buy" ? "#14361f;color:#5fe08f" : r.type === "sell" ? "#3d1518;color:#ff8a92" : "#252c38;color:#aab"}">${r.type}${r.partial ? " (part)" : ""}${r.asset === "option" ? " · option" : ""}</span>
+      <div class="mute small">${esc(r.member)}${r.owner ? " (" + esc(r.owner) + ")" : ""} · traded ${esc(r.trade_date)}${late != null ? ` · reported ${late}d later` : ""}</div></div>
+      <div style="text-align:right"><div class="small">${esc(r.amount)}</div>${r.url ? `<a class="small" href="${esc(r.url)}" target="_blank" rel="noopener">filing</a>` : ""}</div></div>`; }).join("");
+}
+function oddsBox(o) {
+  if (!o) return "";
+  const h = o.history || {}, m = o.sim;
+  return `<div class="mute small" style="margin-top:10px">Time Machine (checked before buying)</div><div class="why">
+    ${h.n ? `<b>History</b> (${esc(o.scope)}): this setup fired ${h.n}× — ${h.wins} hit target, ${h.stops} hit stop, ${h.closes} closed at the bell. Avg <span class="${cls(h.avg_r)}">${h.avg_r > 0 ? "+" : ""}${(+h.avg_r).toFixed(2)}R</span> per trade.` : "Not enough history to judge yet."}
+    ${m ? `<br><b>Simulation</b> (${m.runs.toLocaleString()} replays of the rest of the day): target first ${m.target_pct}%, stop first ${m.stop_pct}%, still open at close ${m.open_pct}%.` : ""}</div>`;
+}
 function tabLog() { return `<div class="log"><ul>${D.log.slice().reverse().map(e => `<li><span class="mute small">${esc(e.t.slice(5))}</span> ${ICON[e.kind] || "•"} ${esc(e.text)}</li>`).join("")}</ul></div>`; }
 
 function render() {
-  const tabs = [["trades", "Trades"], ["days", "Days"], ["stocks", "Stocks"], ["open", `Open (${D.open.length})`], ["log", "Thoughts"]];
-  const body = {trades: tabTrades, days: tabDays, stocks: tabStocks, open: tabOpen, log: tabLog}[view.tab]();
-  $("#app").innerHTML = header() + moneyChart() + `<div class="tabs">${tabs.map(([k, l]) => `<span class="tab ${view.tab === k ? "on" : ""}" onclick="view.tab='${k}';render()">${l}</span>`).join("")}</div><div class="card">${body}</div>`;
+  const tabs = [["trades", "Trades"], ["days", "Days"], ["stocks", "Stocks"], ["open", `Open (${D.open.length})`], ["congress", "Congress"], ["log", "Thoughts"]]
+    .filter(([k]) => D.title === "Lifeline" || !["open", "congress"].includes(k));
+  const body = {trades: tabTrades, days: tabDays, stocks: tabStocks, open: tabOpen, congress: tabCongress, log: tabLog}[view.tab]();
+  $("#app").innerHTML = header() + worker() + moneyChart() + `<div class="tabs">${tabs.map(([k, l]) => `<span class="tab ${view.tab === k ? "on" : ""}" onclick="view.tab='${k}';render()">${l}</span>`).join("")}</div><div class="card">${body}</div>`;
 }
 function setV(k, v) { view[k] = v; render(); }
 function closeM() { $("#modal").classList.remove("on"); }
@@ -200,6 +283,7 @@ function openTrade(id) {
     </div>
     <div class="mute small">Why it bought</div><div class="why">${esc(t.why_in)}</div>
     <div class="mute small">Why it sold</div><div class="why">${esc(t.why_out)}</div>
+    ${oddsBox(t.odds)}
     ${news ? `<div class="mute small" style="margin-top:10px">News it read</div>${news}` : ""}`;
   $("#modal").classList.add("on");
 }
