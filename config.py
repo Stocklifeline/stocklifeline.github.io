@@ -6,6 +6,8 @@ ALPACA_KEY = os.environ.get("ALPACA_KEY", "")          # Alpaca PAPER account ke
 ALPACA_SECRET = os.environ.get("ALPACA_SECRET", "")
 ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "")  # optional: lets Claude judge the news
 NEWS_MODEL = "claude-haiku-5-5"
+FIREBASE_URL = os.environ.get("FIREBASE_URL", "")        # optional: live dashboard updates every few seconds
+FIREBASE_SECRET = os.environ.get("FIREBASE_SECRET", "")
 
 TRADING_URL = "https://paper-api.alpaca.markets"   # paper only; the code refuses anything else
 DATA_URL = "https://data.alpaca.markets"
@@ -52,6 +54,7 @@ TREND_DAYS = 100
 
 # ---------- Loop
 CHECK_EVERY_SEC = 60
+LIVE_EVERY_SEC = 5       # how often the live dashboard gets fresh numbers (needs Firebase)
 NEWS_EVERY_MIN = 10
 SCAN_EVERY_MIN = 30
 STATE_FILE = "state.json"

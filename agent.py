@@ -22,6 +22,7 @@ from broker import Alpaca, AlpacaError
 from news import NewsDesk
 import timemachine
 import congress
+import live
 
 ET = ZoneInfo("America/New_York")
 
@@ -580,12 +581,25 @@ def main():
         if sync and time.time() - trader.last_sync > 900:
             trader.last_sync = time.time()
             git_sync()
+        live.publish(state)
         if not state["alive"] or (time.time() - t0) / 60 > args.max_minutes:
             break
-        time.sleep(config.CHECK_EVERY_SEC)
+        # Between trading checks, keep the live dashboard fresh every few seconds.
+        next_step = time.time() + config.CHECK_EVERY_SEC
+        while time.time() < next_step:
+            time.sleep(config.LIVE_EVERY_SEC if live.enabled() else max(1, next_step - time.time()))
+            if live.enabled():
+                syms = sorted({p["sym"] for p in state["open"].values()})
+                if syms:
+                    try:
+                        state["prices"].update(b.latest_prices(syms))
+                    except AlpacaError:
+                        pass
+                live.publish(state)
 
     save_state(state)
     dashboard.write(state, config.DASHBOARD_FILE)
+    live.publish(state, mode="sleep" if state["alive"] else "stopped")
     if sync:
         git_sync()
 

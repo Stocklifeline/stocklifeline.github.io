@@ -39,6 +39,22 @@ The more money it has lost, the smaller it bets. If it ever loses half, it sells
 6. **Start it** — **Actions** tab → enable workflows. It then runs by itself every weekday.
    To test now, tap **Lifeline → Run workflow** (if the market is closed it just says so and stops).
 
+## Live updates every few seconds (optional, free)
+GitHub Pages only rebuilds every few minutes. For a dashboard that updates live, the bot can send its numbers to a
+free Firebase Realtime Database every 5 seconds and the page listens to it.
+1. console.firebase.google.com → **Add project** (name it anything, Analytics off).
+2. **Build → Realtime Database → Create database** → pick a US location → *Start in locked mode*.
+3. **Rules** tab → replace everything with the rules below → **Publish**:
+   ```
+   {"rules": {"live": {".read": true, ".write": false}}}
+   ```
+4. Copy the database address at the top of the **Data** tab (like `https://yourproject-default-rtdb.firebaseio.com`).
+5. Gear icon → **Project settings → Service accounts → Database secrets** → Show → copy the secret.
+6. Add two GitHub secrets: `FIREBASE_URL` (the address) and `FIREBASE_SECRET` (the secret).
+
+The next time the bot runs, the page shows **● LIVE** and the numbers, open trades, thoughts and the worker update by
+themselves. Anyone can read the live numbers (same as the public page); only the bot can write them.
+
 ## Run it on a computer instead (optional)
 Needs Python 3.11+, nothing to install.
 ```

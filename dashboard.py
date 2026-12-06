@@ -20,6 +20,7 @@ def write(state, path):
         "log": state["log"][-250:], "today": state["day"].get("date"),
         "watch": state["day"].get("watch", []), "scanned": state["day"].get("scanned", {}),
         "swing_stop": config.SWING_STOP,
+        "live_url": config.FIREBASE_URL if not state.get("title") else "",
         "title": state.get("title", "Lifeline"), "note": state.get("note"),
         "congress": state.get("congress", {}).get("trades", [])[:120],
         "congress_checked": state.get("congress", {}).get("checked"),
@@ -35,7 +36,6 @@ def write(state, path):
 TEMPLATE = r"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta http-equiv="refresh" content="120">
 <title>Lifeline</title>
 <style>
 :root{--bg:#0b0e13;--card:#141922;--line:#252c38;--text:#e8edf4;--mute:#8a94a6;--win:#2fbf71;--loss:#ef4f5a;--warn:#e0a63a;--accent:#7aa7ff}
@@ -86,10 +86,12 @@ const cls = v => v >= 0 ? "win" : "loss";
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 let view = {tab: "trades", kind: "all", res: "all", sym: null, day: null};
 
-const T = D.trades.slice().reverse();
-const wins = D.trades.filter(t => t.pnl > 0).length;
-const realized = D.trades.reduce((a, t) => a + t.pnl, 0);
-const todayPnl = D.today && D.days[D.today] && D.days[D.today].start ? D.equity - D.days[D.today].start : 0;
+let T, wins, todayPnl, LIVE = null;
+function recompute() {
+  T = D.trades.slice().reverse();
+  wins = D.trades.filter(t => t.pnl > 0).length;
+  todayPnl = LIVE ? LIVE.today : (D.today && D.days[D.today] && D.days[D.today].start ? D.equity - D.days[D.today].start : 0);
+}
 
 function lineChart(pts, opts) {
   // pts: [[label, value]], opts: {h, lines:[{v,color,label,dash}], marks:[{i,color,label,onclick}]}
@@ -115,7 +117,7 @@ function header() {
   const bt = D.title !== "Lifeline";
   const pnl = D.equity - D.lifeline, ret = pnl / D.lifeline * 100;
   return `<h1>📈 ${esc(D.title)} <span class="mute small">${bt ? "replay of past real days" : "paper trading · real market"}</span></h1>
-  <div class="mute small">${bt ? "First day " : "Started "}${esc(D.born || "—")} · updated ${esc(D.updated)} · <a href="${bt ? "index.html" : "backtest.html"}">${bt ? "← live bot" : "backtest →"}</a></div>
+  <div class="mute small">${bt ? "First day " : "Started "}${esc(D.born || "—")} · <span id="upd">${LIVE ? "" : "updated " + esc(D.updated)}</span> · <a href="${bt ? "index.html" : "backtest.html"}">${bt ? "← live bot" : "backtest →"}</a></div>
   ${D.note ? `<div class="card" style="font-size:14px">${esc(D.note)}</div>` : ""}
   ${D.alive ? "" : `<div class="card" style="border-color:var(--loss)"><b class="loss">Stopped trading</b> <span class="mute small">on ${esc(D.died)} after losing half its money.</span></div>`}
   <div class="card"><div class="stats">
@@ -138,7 +140,8 @@ function marketOpenNow() {
 }
 function worker() {
   if (D.title !== "Lifeline") return "";
-  const mode = !D.alive ? "stopped" : marketOpenNow() ? "work" : "sleep";
+  const fresh = LIVE && Date.now() / 1000 - LIVE.t < 90;
+  const mode = !D.alive ? "stopped" : fresh ? LIVE.mode : marketOpenNow() ? "work" : "sleep";
   const up = todayPnl >= 0, col = up ? "#2fbf71" : "#ef4f5a";
   const last = D.log.slice().reverse().find(e => !["status"].includes(e.kind));
   const say = mode === "stopped" ? "Out of money. I'm done trading for good."
@@ -250,6 +253,7 @@ function oddsBox(o) {
 function tabLog() { return `<div class="log"><ul>${D.log.slice().reverse().map(e => `<li><span class="mute small">${esc(e.t.slice(5))}</span> ${ICON[e.kind] || "•"} ${esc(e.text)}</li>`).join("")}</ul></div>`; }
 
 function render() {
+  recompute();
   const tabs = [["trades", "Trades"], ["days", "Days"], ["stocks", "Stocks"], ["open", `Open (${D.open.length})`], ["congress", "Congress"], ["log", "Thoughts"]]
     .filter(([k]) => D.title === "Lifeline" || !["open", "congress"].includes(k));
   const body = {trades: tabTrades, days: tabDays, stocks: tabStocks, open: tabOpen, congress: tabCongress, log: tabLog}[view.tab]();
@@ -298,5 +302,31 @@ function openPos(i) {
     <div class="mute small">Why it bought</div><div class="why">${esc(p.why)}</div>`;
   $("#modal").classList.add("on");
 }
+
+// ---------- live updates (Firebase) ----------
+function applyLive(s) {
+  if (!s || !s.t) return;
+  LIVE = s;
+  D.equity = s.equity; D.alive = s.alive; D.open = s.open || []; D.watch = s.watch || D.watch;
+  const seen = new Set(D.log.map(e => e.t + e.text));
+  (s.log || []).forEach(e => { if (!seen.has(e.t + e.text)) D.log.push(e); });
+  const ids = new Set(D.trades.map(t => t.id));
+  (s.recent || []).forEach(t => { if (!ids.has(t.id)) D.trades.push(Object.assign({chart: {pts: []}}, t)); });
+  if (!document.querySelector("#modal.on")) render();
+}
+function tick() {
+  const el = document.getElementById("upd"); if (!el) return;
+  if (LIVE) { const ago = Math.max(0, Math.round(Date.now() / 1000 - LIVE.t));
+    el.innerHTML = ago < 90 ? `<b style="color:var(--win)">● LIVE</b> · ${ago}s ago` : `last live update ${Math.round(ago / 60)} min ago`; }
+}
+if (D.live_url) {
+  try {
+    const es = new EventSource(D.live_url.replace(/\/$/, "") + "/live.json");
+    es.addEventListener("put", e => { const m = JSON.parse(e.data); if (m.path === "/") applyLive(m.data); });
+  } catch (e) {}
+}
+setInterval(tick, 1000);
+// full page refresh (new charts, history): every 2 min without live, every 15 min with it — never while a trade is open on screen
+setInterval(() => { if (!document.querySelector("#modal.on")) location.reload(); }, D.live_url ? 900000 : 120000);
 render();
 </script></body></html>"""
