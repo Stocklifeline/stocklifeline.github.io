@@ -1,0 +1,47 @@
+"""Lifeline settings. Change these, not the code."""
+import os
+
+# ---------- Keys (set as environment variables / GitHub secrets, never type them here)
+ALPACA_KEY = os.environ.get("ALPACA_KEY", "")          # Alpaca PAPER account key
+ALPACA_SECRET = os.environ.get("ALPACA_SECRET", "")
+ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "")  # optional: lets Claude judge the news
+NEWS_MODEL = "claude-haiku-5-5"
+
+TRADING_URL = "https://paper-api.alpaca.markets"   # paper only; the code refuses anything else
+DATA_URL = "https://data.alpaca.markets"
+
+# ---------- Its life
+LIFELINE = 10_000        # paper dollars it's born with (kept separate from the rest of the account)
+DEATH_LINE = 0.50        # dies forever if its money falls to 50% of LIFELINE. Set 0.05 for "almost broke".
+
+# ---------- Day trading (all closed by 3:50pm, never held overnight)
+DAY_WATCHLIST = ["SPY", "QQQ", "AAPL", "MSFT", "NVDA", "AMD", "TSLA", "META", "AMZN", "GOOGL"]
+SCAN_MOVERS = True       # also hunt the day's most-active stocks and biggest movers
+MAX_SCANNED = 8          # how many scanned stocks it adds to the watchlist
+MIN_PRICE = 10           # ignore cheap/penny stocks
+OPENING_RANGE_MIN = 15   # watches the first 15 minutes before trading
+RISK_PER_TRADE = 0.01    # at full health, a losing trade costs at most ~1% of its money
+REWARD_RISK = 2.0        # aims to make 2x what it's risking
+MAX_POSITION = 0.25      # never puts more than 25% of its money in one day trade
+MAX_OPEN_DAY = 3
+MAX_DAY_TRADES = 6       # per day
+NO_NEW_TRADES_AFTER = "14:30"
+FLATTEN_AT = "15:50"
+DAILY_LOSS_LIMIT = 0.02  # down 2% on the day -> closes everything, done for the day
+MIN_RVOL = 1.3           # needs above-normal volume (signs of big money moving the stock)
+
+# ---------- Longer holds ("swing"), checked once a day near the close
+SWING_ENABLED = True
+SWING_WATCHLIST = ["SPY", "QQQ", "IWM", "DIA", "XLK", "XLF", "XLE", "XLV", "GLD", "TLT"]
+SWING_MAX = 0.40         # at most 40% of its money in longer holds
+SWING_HOLDINGS = 2
+SWING_STOP = 0.08        # sells if a hold falls 8% below what it paid
+MOMENTUM_DAYS = 63
+TREND_DAYS = 100
+
+# ---------- Loop
+CHECK_EVERY_SEC = 60
+NEWS_EVERY_MIN = 10
+SCAN_EVERY_MIN = 30
+STATE_FILE = "state.json"
+DASHBOARD_FILE = "docs/index.html"

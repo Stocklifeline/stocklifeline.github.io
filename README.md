@@ -1,1 +1,51 @@
-# lifeline
+# Lifeline 🫀
+
+An AI trader that lives on its money. It trades a **paper** (pretend-money) Alpaca account at **real, live market prices**.
+Its money is its health. Lose half → it dies forever. The lower its health, the smaller it bets.
+
+## What it does
+- **Day trades** (main job): watches the first 15 minutes, then buys stocks that break out of that range
+  on unusually heavy volume (a sign of big money moving in), above VWAP, with no bad news. Every trade has a stop loss
+  and a 2× profit target. Once a trade is up 1× its risk, the stop moves to breakeven. Everything is sold by 3:50pm.
+- **Scans the market** every 30 min for the most-active stocks and biggest movers and adds the best ones to its watchlist.
+- **Reads the news** every 10 min (Alpaca's live news feed). With a Claude API key, Claude rates each headline;
+  otherwise a keyword check is used. Bad news blocks buys and can trigger an exit.
+- **Long holds** (optional): near the close it can hold up to 2 ETFs in strong 3-month uptrends, capped at 40% of
+  its money, with an 8% stop loss.
+- **Safety rules**: ~1% max loss per trade, max 25% in one day trade, stops for the day if down 2%, won't buy when
+  the whole market (SPY) is weak, no options, no leverage, no shorting, paper endpoint only.
+
+## Setup (about 15 minutes, works from a phone browser)
+1. **Alpaca** — sign up free at alpaca.markets → switch to your **Paper** account → make sure its balance is at least
+   $25,000 (it starts at $100,000; the day-trading rule needs $25k). Go to **API Keys** → Generate. Copy the key + secret.
+2. **Claude key (optional, recommended)** — console.anthropic.com → API Keys. This costs a small amount per news check.
+3. **GitHub** — create a new **public** repo (public so the free dashboard page works; your keys stay secret).
+   Upload every file in this folder, keeping `docs/index.html` inside a `docs` folder.
+   The `.github` folder is often hidden when uploading: if it's missing, tap **Add file → Create new file**,
+   name it `.github/workflows/lifeline.yml` and paste in the contents of that file.
+4. **Secrets** — repo **Settings → Secrets and variables → Actions → New repository secret**:
+   `ALPACA_KEY`, `ALPACA_SECRET`, and (optional) `ANTHROPIC_API_KEY`.
+5. **Dashboard** — **Settings → Pages** → Source: *Deploy from a branch* → `main` / `/docs` → Save.
+   Your dashboard will be at `https://<your-username>.github.io/<repo-name>/`.
+6. **Start it** — **Actions** tab → enable workflows. It then runs by itself every weekday.
+   To test now, tap **Lifeline → Run workflow** (if the market is closed it just says so and stops).
+
+## Run it on a computer instead (optional)
+Needs Python 3.11+, nothing to install.
+```
+export ALPACA_KEY=...  ALPACA_SECRET=...  ANTHROPIC_API_KEY=...
+python agent.py            # trades until the close, waits for the open if it's early
+python agent.py --status   # how it's doing + rebuild docs/index.html
+```
+
+## Tweaking
+Everything is in `config.py`: starting money (`LIFELINE`), when it dies (`DEATH_LINE`), risk per trade, watchlist,
+long holds on/off, etc. To give it a new life after it dies, delete `state.json`.
+
+## Honest notes
+- This is an experiment, not a money machine. Most day-trading strategies lose money after costs over time,
+  and paper fills are friendlier than real ones. Run it for months before trusting anything it does.
+- Free market data is the IEX feed (real-time, but only part of all trading volume), so volume readings are estimates.
+- "What big traders are doing" = unusual volume + most-active/movers scans. No free source shows big funds' trades
+  live; their public filings arrive weeks or months later.
+- GitHub's scheduled runs can start a few minutes late.

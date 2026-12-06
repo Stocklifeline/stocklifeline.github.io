@@ -1,0 +1,35 @@
+# Runs Lifeline on GitHub's servers every weekday, for free. You don't need your computer on.
+# Two runs per day (GitHub jobs max out at 6 hours; a trading day is 6.5).
+# The second run waits in line until the first finishes, then picks up where it left off.
+name: Lifeline
+on:
+  schedule:
+    - cron: "35 13 * * 1-5"   # morning shift (it waits for the 9:30 ET open)
+    - cron: "35 18 * * 1-5"   # afternoon shift (runs until the close)
+  workflow_dispatch:          # "Run workflow" button to start it by hand
+permissions:
+  contents: write
+concurrency:
+  group: lifeline
+  cancel-in-progress: false
+jobs:
+  trade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}   # always the latest saved memory
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Trade
+        env:
+          ALPACA_KEY: ${{ secrets.ALPACA_KEY }}
+          ALPACA_SECRET: ${{ secrets.ALPACA_SECRET }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          LIFELINE_GIT_SYNC: "1"     # saves memory + updates the dashboard every 15 min
+        run: |
+          git config user.name "lifeline-bot"
+          git config user.email "lifeline-bot@users.noreply.github.com"
+          python agent.py --max-minutes 340 --wait-minutes 120

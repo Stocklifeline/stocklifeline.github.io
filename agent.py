@@ -1,0 +1,522 @@
+"""
+Lifeline: an AI trader that lives on its money. Paper trading on the real market.
+
+    python agent.py            trade until the market closes (waits for the open if it's early)
+    python agent.py --status   print how it's doing and rebuild the dashboard
+
+Its money is its health. Health = money / LIFELINE. The less health it has, the smaller it bets.
+If health hits DEATH_LINE it sells everything and never trades again.
+"""
+import argparse
+import json
+import os
+import subprocess
+import sys
+import time
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
+
+import config
+import dashboard
+from broker import Alpaca, AlpacaError
+from news import NewsDesk
+
+ET = ZoneInfo("America/New_York")
+
+
+def parse_t(s):
+    return datetime.fromisoformat(s.replace("Z", "+00:00"))
+
+
+def hm(s):
+    h, m = s.split(":")
+    return int(h) * 60 + int(m)
+
+
+def mins_since_open(dt_et):
+    return dt_et.hour * 60 + dt_et.minute - 570  # 9:30 = 570
+
+
+def new_state():
+    return {"alive": True, "born": None, "died": None, "cash": float(config.LIFELINE),
+            "open": {}, "trades": [], "curve": [], "days": {}, "day": {}, "log": [], "news_cache": {},
+            "prices": {}, "lifeline": float(config.LIFELINE), "death_line": config.DEATH_LINE}
+
+
+def load_state():
+    if os.path.exists(config.STATE_FILE):
+        with open(config.STATE_FILE) as f:
+            return json.load(f)
+    return new_state()
+
+
+def save_state(state):
+    tmp = config.STATE_FILE + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(state, f, separators=(",", ":"))
+    os.replace(tmp, config.STATE_FILE)
+
+
+class Trader:
+    def __init__(self, state, broker):
+        self.s, self.b = state, broker
+        self.news = NewsDesk(broker, state)
+        self.minute = {}     # sym -> list of today's 1-min bars
+        self.avg_vol = {}    # sym -> average daily volume (last 20 days)
+        self.last_news = self.last_scan = self.last_curve = self.last_sync = 0.0
+        self.now = datetime.now(ET)
+        self.close_min = 390  # minutes after 9:30 that the market closes (less on half days)
+
+    def flatten_min(self):
+        return min(hm(config.FLATTEN_AT) - 570, self.close_min - 10)
+
+    def last_entry_min(self):
+        return min(hm(config.NO_NEW_TRADES_AFTER) - 570, self.close_min - 90)
+
+    # ---------------------------------------------------------------- helpers
+    def log(self, kind, text):
+        e = {"t": self.now.strftime("%Y-%m-%d %H:%M"), "kind": kind, "text": text}
+        self.s["log"] = (self.s["log"] + [e])[-400:]
+        print(f"[{e['t']}] {kind.upper():6} {text}", flush=True)
+
+    def price(self, sym):
+        return self.s["prices"].get(sym) or (self.s["open"].get(f"day:{sym}") or
+                                             self.s["open"].get(f"swing:{sym}") or {}).get("entry", 0)
+
+    def equity(self):
+        return self.s["cash"] + sum(p["qty"] * self.price(p["sym"]) for p in self.s["open"].values())
+
+    def health(self):
+        return self.equity() / self.s["lifeline"]
+
+    def caution(self):
+        """1.0 at full health, shrinking to 0 at the death line. Never more than 1.0, even when winning."""
+        room = (self.health() - self.s["death_line"]) / (1 - self.s["death_line"])
+        return max(0.0, min(1.0, room))
+
+    def mood(self):
+        h = self.health()
+        return ("Thriving" if h >= 1.1 else "Healthy" if h >= 1.0 else "Hurt" if h >= .85
+                else "Wounded" if h >= .7 else "Critical")
+
+    # ---------------------------------------------------------------- data
+    def today_open_utc(self):
+        return self.now.replace(hour=9, minute=30, second=0, microsecond=0).astimezone(timezone.utc)
+
+    def update_minute_bars(self, syms):
+        if not syms:
+            return
+        starts = []
+        for s in syms:
+            bs = self.minute.get(s)
+            starts.append(parse_t(bs[-1]["t"]) if bs else self.today_open_utc())
+        start = min(starts).strftime("%Y-%m-%dT%H:%M:%SZ")
+        got = self.b.bars(syms, "1Min", start)
+        for s, bs in got.items():
+            have = {b["t"]: i for i, b in enumerate(self.minute.setdefault(s, []))}
+            for b in bs:
+                if b["t"] in have:
+                    self.minute[s][have[b["t"]]] = b
+                else:
+                    self.minute[s].append(b)
+            self.minute[s].sort(key=lambda b: b["t"])
+
+    def load_avg_volume(self, syms):
+        need = [s for s in syms if s not in self.avg_vol]
+        if not need:
+            return
+        start = (self.now - timedelta(days=40)).strftime("%Y-%m-%d")
+        end = self.today_open_utc().strftime("%Y-%m-%dT%H:%M:%SZ")
+        for s, bs in self.b.bars(need, "1Day", start, end).items():
+            vols = [b["v"] for b in bs[-20:]]
+            self.avg_vol[s] = sum(vols) / len(vols) if vols else 0
+        for s in need:
+            self.avg_vol.setdefault(s, 0)
+
+    def snapshot(self, sym):
+        """Opening range, VWAP and relative volume for a stock today."""
+        bs = self.minute.get(sym) or []
+        if len(bs) < 5:
+            return None
+        rng = [b for b in bs if mins_since_open(parse_t(b["t"]).astimezone(ET)) < config.OPENING_RANGE_MIN]
+        if len(rng) < 3:
+            return None
+        vol = sum(b["v"] for b in bs)
+        vwap = sum(b.get("vw", b["c"]) * b["v"] for b in bs) / vol if vol else bs[-1]["c"]
+        elapsed = max(0.05, min(1.0, mins_since_open(self.now) / 390))
+        rvol = vol / (self.avg_vol.get(sym, 0) * elapsed) if self.avg_vol.get(sym) else 0
+        return {"or_high": max(b["h"] for b in rng), "or_low": min(b["l"] for b in rng),
+                "vwap": vwap, "rvol": rvol, "close": bs[-1]["c"], "bar_t": bs[-1]["t"]}
+
+    # ---------------------------------------------------------------- day setup & scanning
+    def start_day(self):
+        today = self.now.strftime("%Y-%m-%d")
+        if self.s["day"].get("date") == today:
+            return
+        if not self.s["born"]:
+            self.s["born"] = today
+            self.log("birth", f"Born with ${self.s['lifeline']:,.2f}. Dies at "
+                              f"${self.s['lifeline'] * self.s['death_line']:,.2f}.")
+        self.s["day"] = {"date": today, "start_equity": self.equity(), "traded": [], "halted": False,
+                         "swing_done": False, "watch": list(config.DAY_WATCHLIST), "scanned": {},
+                         "weak_logged": 0}
+        self.s["days"].setdefault(today, {"start": round(self.equity(), 2), "end": None, "pnl": 0.0})
+        self.log("status", f"New day. {self.mood()} at {self.health():.0%} health, "
+                           f"${self.equity():,.2f}. Betting size: {self.caution():.0%} of normal.")
+
+    def scan_market(self):
+        """Hunts for stocks where big money is moving today: most active + biggest gainers."""
+        day = self.s["day"]
+        if len(day["scanned"]) >= config.MAX_SCANNED:
+            return
+        try:
+            gainers = {s: (pct, px) for s, pct, px in self.b.movers(30)}
+            active = self.b.most_active(30)
+        except AlpacaError as e:
+            self.log("think", f"Market scan failed: {e}")
+            return
+        cands = [s for s in dict.fromkeys(list(gainers) + active)
+                 if s not in day["watch"] and s.isalpha() and len(s) <= 5]
+        prices = self.b.latest_prices(cands) if cands else {}
+        added = []
+        for s in cands:
+            if len(day["scanned"]) >= config.MAX_SCANNED:
+                break
+            if prices.get(s, 0) < config.MIN_PRICE or not self.b.tradable(s):
+                continue
+            pct = gainers.get(s, (None,))[0]
+            if pct is not None and pct > 25:   # already up 25%+: too late, too wild
+                continue
+            why = (f"up {pct:.1f}% today" if pct is not None else "") + \
+                  (" and " if pct is not None and s in active else "") + ("one of the most traded stocks" if s in active else "")
+            day["watch"].append(s)
+            day["scanned"][s] = why
+            added.append(f"{s} ({why})")
+        if added:
+            self.log("scan", "Added to watchlist: " + ", ".join(added))
+
+    # ---------------------------------------------------------------- trading
+    def open_trade(self, kind, sym, dollars, price, why, stop=None, target=None, news=None, levels=None):
+        qty = round(dollars / price, 4)
+        if qty * price < 5:
+            return False
+        try:
+            fill = self.b.market_order(sym, "buy", qty)
+        except AlpacaError as e:
+            self.log("error", f"Buy {sym} failed: {e}")
+            return False
+        if not fill:
+            self.log("error", f"Buy {sym} didn't fill.")
+            return False
+        q, px = fill
+        if stop is not None:
+            dist = max(price - stop, px * 0.002)
+            stop, target = px - dist, px + dist * config.REWARD_RISK
+        self.s["cash"] -= q * px
+        self.s["open"][f"{kind}:{sym}"] = {
+            "kind": kind, "sym": sym, "qty": q, "entry": px, "entry_time": self.now.strftime("%Y-%m-%d %H:%M"),
+            "stop": stop, "target": target, "init_stop": stop, "why": why, "news": news or [],
+            "levels": levels or {}, "breakeven": False}
+        self.s["prices"][sym] = px
+        label = "Day trade" if kind == "day" else "Long hold"
+        risk = f" Stop ${stop:.2f}, target ${target:.2f}." if stop else ""
+        self.log("buy", f"{label}: bought {q:g} {sym} at ${px:.2f} (${q * px:,.2f}). {why}{risk}")
+        return True
+
+    def close_trade(self, key, reason):
+        p = self.s["open"][key]
+        try:
+            fill = self.b.market_order(p["sym"], "sell", p["qty"])
+        except AlpacaError as e:
+            self.log("error", f"Sell {p['sym']} failed: {e}. Will retry.")
+            return False
+        if not fill:
+            self.log("error", f"Sell {p['sym']} didn't fill. Will retry.")
+            return False
+        q, px = fill
+        if q < p["qty"] - 1e-6:   # partial fill: keep the rest open
+            p["qty"] -= q
+            self.s["cash"] += q * px
+            return False
+        self.s["cash"] += q * px
+        pnl = (px - p["entry"]) * q
+        risk = (p["entry"] - p["init_stop"]) * q if p.get("init_stop") else None
+        t = {"id": len(self.s["trades"]) + 1, "kind": p["kind"], "sym": p["sym"], "qty": q,
+             "entry": round(p["entry"], 4), "exit": round(px, 4), "entry_time": p["entry_time"],
+             "exit_time": self.now.strftime("%Y-%m-%d %H:%M"), "pnl": round(pnl, 2),
+             "pnl_pct": round((px / p["entry"] - 1) * 100, 2), "r": round(pnl / risk, 2) if risk else None,
+             "why_in": p["why"], "why_out": reason, "news": p["news"], "levels": p["levels"],
+             "stop": p.get("init_stop"), "target": p.get("target"), "chart": self.trade_chart(p)}
+        self.s["trades"].append(t)
+        del self.s["open"][key]
+        d = self.s["days"].setdefault(self.now.strftime("%Y-%m-%d"), {"start": None, "end": None, "pnl": 0.0})
+        d["pnl"] = round(d["pnl"] + pnl, 2)
+        self.log("win" if pnl >= 0 else "loss",
+                 f"Sold {p['sym']} at ${px:.2f}: {'+' if pnl >= 0 else '-'}${abs(pnl):,.2f} "
+                 f"({t['pnl_pct']:+.2f}%). {reason}")
+        self.add_curve(force=True)
+        return True
+
+    def trade_chart(self, p):
+        try:
+            if p["kind"] == "day":
+                bs = self.minute.get(p["sym"]) or []
+                step = max(1, len(bs) // 200)
+                return {"unit": "min", "pts": [[parse_t(b["t"]).astimezone(ET).strftime("%H:%M"), b["c"]]
+                                               for b in bs[::step]]}
+            start = (datetime.strptime(p["entry_time"][:10], "%Y-%m-%d") - timedelta(days=60)).strftime("%Y-%m-%d")
+            bs = self.b.bars([p["sym"]], "1Day", start).get(p["sym"], [])
+            return {"unit": "day", "pts": [[b["t"][:10], b["c"]] for b in bs]}
+        except Exception:
+            return {"unit": "min", "pts": []}
+
+    def manage_positions(self, minute):
+        for key, p in list(self.s["open"].items()):
+            px = self.s["prices"].get(p["sym"])
+            if not px:
+                continue
+            reason = None
+            if p["kind"] == "day":
+                if not p["breakeven"] and px >= p["entry"] + (p["entry"] - p["init_stop"]):
+                    p["stop"], p["breakeven"] = max(p["stop"], p["entry"]), True
+                    self.log("think", f"{p['sym']} is up 1x its risk. Moved stop to breakeven: this trade can't lose now.")
+                ns, arts = self.news.for_symbol(p["sym"], hours=2)
+                if p["entry_time"][:10] != self.now.strftime("%Y-%m-%d"):
+                    reason = "Was left open overnight by accident (bot was offline). Closing it."
+                elif px <= p["stop"]:
+                    reason = ("Fell back to breakeven, got out even." if p["breakeven"]
+                              else f"Hit stop loss ${p['stop']:.2f}: the breakout failed, cut it small.")
+                elif px >= p["target"]:
+                    reason = f"Hit target ${p['target']:.2f}: took the {config.REWARD_RISK:g}x profit."
+                elif minute >= self.flatten_min():
+                    reason = "End of day: day trades never stay open overnight."
+                elif ns <= -2:
+                    reason = f"Bad news hit: \"{arts[0]['headline']}\". Got out before it gets worse."
+            else:
+                if px <= p["entry"] * (1 - config.SWING_STOP):
+                    reason = f"Long hold fell {config.SWING_STOP:.0%} below what I paid. Stop loss."
+            if reason:
+                self.close_trade(key, reason)
+
+    def look_for_day_trades(self, minute):
+        day = self.s["day"]
+        open_day = [p for p in self.s["open"].values() if p["kind"] == "day"]
+        if (day["halted"] or minute < config.OPENING_RANGE_MIN or minute > self.last_entry_min()
+                or len(open_day) >= config.MAX_OPEN_DAY or len(day["traded"]) >= config.MAX_DAY_TRADES
+                or self.caution() <= 0):
+            return
+        spy = self.snapshot("SPY")
+        if spy and spy["close"] < spy["vwap"]:
+            if time.time() - day["weak_logged"] > 1800:
+                day["weak_logged"] = time.time()
+                self.log("think", "Overall market (SPY) is below its average price for the day. Not buying into weakness.")
+            return
+        cands = []
+        for sym in day["watch"]:
+            if sym in day["traded"] or f"day:{sym}" in self.s["open"]:
+                continue
+            snap = self.snapshot(sym)
+            if not snap:
+                continue
+            c, orh = snap["close"], snap["or_high"]
+            if not (c > orh and c > snap["vwap"] and c <= orh * 1.01 and snap["rvol"] >= config.MIN_RVOL):
+                continue
+            ns, arts = self.news.for_symbol(sym)
+            if ns < 0:
+                continue
+            stop = max((orh + snap["or_low"]) / 2, c * 0.975)
+            if (c - stop) / c < 0.002:
+                continue
+            cands.append((snap["rvol"] + ns, sym, snap, stop, ns, arts))
+        cands.sort(reverse=True)
+        slots = config.MAX_OPEN_DAY - len(open_day)
+        for _, sym, snap, stop, ns, arts in cands[:slots]:
+            eq = self.equity()
+            risk_dollars = eq * config.RISK_PER_TRADE * self.caution() * (1.25 if ns >= 2 else 1.0)
+            per_share = snap["close"] - stop
+            dollars = min(risk_dollars / per_share * snap["close"], eq * config.MAX_POSITION, self.s["cash"] - 1)
+            news_txt = (f" News is positive ({ns:+d}): \"{arts[0]['headline']}\"." if ns > 0 and arts
+                        else " No bad news.")
+            why = (f"Broke above its opening-range high (${snap['or_high']:.2f}) on {snap['rvol']:.1f}x normal volume "
+                   f"(big money moving it), trading above VWAP ${snap['vwap']:.2f}.{news_txt}")
+            levels = {"or_high": snap["or_high"], "or_low": snap["or_low"], "vwap": round(snap["vwap"], 4)}
+            if self.open_trade("day", sym, dollars, snap["close"], why, stop=stop,
+                               news=[{"h": a["headline"], "s": a["score"], "u": a["url"]} for a in arts[:3]],
+                               levels=levels):
+                day["traded"].append(sym)
+
+    def check_daily_loss(self):
+        day = self.s["day"]
+        if day["halted"]:
+            return
+        start = day["start_equity"]
+        if start and self.equity() / start - 1 <= -config.DAILY_LOSS_LIMIT:
+            day["halted"] = True
+            self.log("think", f"Down {config.DAILY_LOSS_LIMIT:.0%} today. Closing day trades and stopping until tomorrow.")
+            for key in [k for k, p in self.s["open"].items() if p["kind"] == "day"]:
+                self.close_trade(key, "Daily loss limit: done for the day.")
+
+    def swing_review(self):
+        """Once a day near the close: decide on longer holds using 3-month momentum + 100-day trend."""
+        day = self.s["day"]
+        day["swing_done"] = True
+        start = (self.now - timedelta(days=220)).strftime("%Y-%m-%d")
+        try:
+            daily = self.b.bars(config.SWING_WATCHLIST, "1Day", start)
+        except AlpacaError as e:
+            self.log("error", f"Long-hold review failed: {e}")
+            return
+        ranked = []
+        for s, bs in daily.items():
+            c = [b["c"] for b in bs]
+            if len(c) < config.TREND_DAYS + 1:
+                continue
+            mom = c[-1] / c[-1 - config.MOMENTUM_DAYS] - 1
+            sma = sum(c[-config.TREND_DAYS:]) / config.TREND_DAYS
+            if c[-1] > sma and mom > 0:
+                ranked.append((mom, s, sma, c[-1]))
+        ranked.sort(reverse=True)
+        held = [p["sym"] for p in self.s["open"].values() if p["kind"] == "swing"]
+        top_syms = [s for _, s, _, _ in ranked[:config.SWING_HOLDINGS * 2]]
+        for s in held:
+            if s not in top_syms:
+                self.close_trade(f"swing:{s}", "Lost its uptrend or fell out of my top picks. Moving on.")
+        held = [p["sym"] for p in self.s["open"].values() if p["kind"] == "swing"]
+        keep = [r for r in ranked if r[1] in held][:config.SWING_HOLDINGS]
+        for r in ranked:
+            if len(keep) >= config.SWING_HOLDINGS:
+                break
+            if r not in keep:
+                keep.append(r)
+        budget = self.equity() * config.SWING_MAX * self.caution()
+        for mom, s, sma, last in keep:
+            if s in held:
+                continue
+            dollars = min(budget / config.SWING_HOLDINGS, self.s["cash"] - 1)
+            why = (f"Up {mom:.1%} over 3 months and above its 100-day average (${sma:.2f}): a steady uptrend "
+                   f"worth holding. Stop loss {config.SWING_STOP:.0%} below entry.")
+            self.open_trade("swing", s, dollars, last, why)
+        if not ranked:
+            self.log("think", "No ETF is in a clean uptrend. No long holds today.")
+
+    # ---------------------------------------------------------------- loop
+    def add_curve(self, force=False):
+        if force or time.time() - self.last_curve > 900:
+            self.last_curve = time.time()
+            self.s["curve"].append([self.now.strftime("%Y-%m-%d %H:%M"), round(self.equity(), 2)])
+            self.s["curve"] = self.s["curve"][-3000:]
+
+    def die(self):
+        self.log("death", f"Health hit {self.health():.0%}. Selling everything.")
+        for key in list(self.s["open"]):
+            self.close_trade(key, "Dying: sold everything.")
+        self.s["alive"] = False
+        self.s["died"] = self.now.strftime("%Y-%m-%d %H:%M")
+        self.log("death", f"Lifeline died with ${self.equity():,.2f} after {len(self.s['trades'])} trades.")
+
+    def step(self):
+        self.now = datetime.now(ET)
+        minute = mins_since_open(self.now)
+        self.start_day()
+        day = self.s["day"]
+        if config.SCAN_MOVERS and minute >= 5 and time.time() - self.last_scan > config.SCAN_EVERY_MIN * 60:
+            self.last_scan = time.time()
+            self.scan_market()
+        open_syms = sorted({p["sym"] for p in self.s["open"].values()})
+        watch = sorted(set(day["watch"]) | {p["sym"] for p in self.s["open"].values() if p["kind"] == "day"})
+        if time.time() - self.last_news > config.NEWS_EVERY_MIN * 60:
+            self.last_news = time.time()
+            try:
+                self.news.refresh(sorted(set(watch) | set(open_syms)), self.log)
+            except Exception as e:
+                self.log("error", f"News check failed: {e}")
+        self.load_avg_volume(watch)
+        self.update_minute_bars(watch)
+        self.s["prices"].update(self.b.latest_prices(sorted(set(watch) | set(open_syms))))
+
+        if self.health() <= self.s["death_line"]:
+            self.die()
+            return
+        self.check_daily_loss()
+        self.manage_positions(minute)
+        self.look_for_day_trades(minute)
+        if config.SWING_ENABLED and not day["swing_done"] and minute >= self.flatten_min() + 2:
+            self.swing_review()
+        self.s["days"][day["date"]]["end"] = round(self.equity(), 2)
+        self.add_curve()
+
+
+def git_sync():
+    try:
+        subprocess.run(["git", "add", config.STATE_FILE, config.DASHBOARD_FILE], check=False)
+        if subprocess.run(["git", "diff", "--cached", "--quiet"]).returncode:
+            subprocess.run(["git", "commit", "-qm", "Lifeline update"], check=False)
+            subprocess.run(["git", "pull", "-q", "--rebase"], check=False)
+            subprocess.run(["git", "push", "-q"], check=False)
+    except Exception as e:
+        print("git sync failed:", e)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--status", action="store_true", help="print status and rebuild the dashboard")
+    ap.add_argument("--max-minutes", type=float, default=1e9, help="stop after this many minutes")
+    ap.add_argument("--wait-minutes", type=float, default=120, help="how long to wait for the market to open")
+    args = ap.parse_args()
+    os.makedirs(os.path.dirname(config.DASHBOARD_FILE), exist_ok=True)
+    state = load_state()
+
+    if args.status:
+        dashboard.write(state, config.DASHBOARD_FILE)
+        eq = state["cash"] + sum(p["qty"] * state["prices"].get(p["sym"], p["entry"]) for p in state["open"].values())
+        print(f"{'ALIVE' if state['alive'] else 'DEAD'} · ${eq:,.2f} · health {eq / state['lifeline']:.0%} · "
+              f"{len(state['trades'])} trades · dashboard: {config.DASHBOARD_FILE}")
+        return
+    if not state["alive"]:
+        print(f"Lifeline died on {state['died']}. Delete {config.STATE_FILE} to start a new life.")
+        dashboard.write(state, config.DASHBOARD_FILE)
+        return
+
+    b = Alpaca()
+    acct = b.account()
+    if float(acct["equity"]) < 25_000:
+        sys.exit("Your paper account needs at least $25,000 (pattern day trader rule). "
+                 "Reset it in Alpaca to $100,000; the bot only uses its own LIFELINE slice.")
+    if state["born"] is None and float(acct["cash"]) < config.LIFELINE:
+        sys.exit("Not enough cash in the paper account for the LIFELINE.")
+
+    t0 = time.time()
+    trader = Trader(state, b)
+    sync = bool(os.environ.get("LIFELINE_GIT_SYNC"))
+    while True:
+        clock = b.clock()
+        if not clock["is_open"]:
+            wait = (parse_t(clock["next_open"]) - parse_t(clock["timestamp"])).total_seconds()
+            if state["day"].get("date") == datetime.now(ET).strftime("%Y-%m-%d") or wait > args.wait_minutes * 60:
+                print(f"Market closed. Next open: {clock['next_open']}")
+                break
+            print(f"Market opens in {wait / 60:.0f} min. Waiting...", flush=True)
+            time.sleep(min(wait + 5, 300))
+            continue
+        trader.close_min = mins_since_open(parse_t(clock["next_close"]).astimezone(ET))
+        try:
+            trader.step()
+        except AlpacaError as e:
+            trader.log("error", f"Alpaca problem: {e}. Trying again next minute.")
+        save_state(state)
+        dashboard.write(state, config.DASHBOARD_FILE)
+        if sync and time.time() - trader.last_sync > 900:
+            trader.last_sync = time.time()
+            git_sync()
+        if not state["alive"] or (time.time() - t0) / 60 > args.max_minutes:
+            break
+        time.sleep(config.CHECK_EVERY_SEC)
+
+    save_state(state)
+    dashboard.write(state, config.DASHBOARD_FILE)
+    if sync:
+        git_sync()
+
+
+if __name__ == "__main__":
+    main()
