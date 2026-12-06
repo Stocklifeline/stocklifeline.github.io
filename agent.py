@@ -155,14 +155,14 @@ class Trader:
             return
         if not self.s["born"]:
             self.s["born"] = today
-            self.log("birth", f"Born with ${self.s['lifeline']:,.2f}. Dies at "
+            self.log("birth", f"Started with ${self.s['lifeline']:,.2f}. Stops for good if it falls to "
                               f"${self.s['lifeline'] * self.s['death_line']:,.2f}.")
         self.s["day"] = {"date": today, "start_equity": self.equity(), "traded": [], "halted": False,
                          "swing_done": False, "watch": list(config.DAY_WATCHLIST), "scanned": {},
                          "weak_logged": 0}
         self.s["days"].setdefault(today, {"start": round(self.equity(), 2), "end": None, "pnl": 0.0})
-        self.log("status", f"New day. {self.mood()} at {self.health():.0%} health, "
-                           f"${self.equity():,.2f}. Betting size: {self.caution():.0%} of normal.")
+        self.log("status", f"New day. ${self.equity():,.2f} ({self.health() - 1:+.1%} all-time). "
+                           f"Bet size: {self.caution():.0%} of normal.")
 
     def scan_market(self):
         """Hunts for stocks where big money is moving today: most active + biggest gainers."""
@@ -407,12 +407,12 @@ class Trader:
             self.s["curve"] = self.s["curve"][-3000:]
 
     def die(self):
-        self.log("death", f"Health hit {self.health():.0%}. Selling everything.")
+        self.log("death", f"Down to {self.health():.0%} of starting money. Selling everything.")
         for key in list(self.s["open"]):
-            self.close_trade(key, "Dying: sold everything.")
+            self.close_trade(key, "Hit the max-loss limit: sold everything.")
         self.s["alive"] = False
         self.s["died"] = self.now.strftime("%Y-%m-%d %H:%M")
-        self.log("death", f"Lifeline died with ${self.equity():,.2f} after {len(self.s['trades'])} trades.")
+        self.log("death", f"Stopped trading for good with ${self.equity():,.2f} after {len(self.s['trades'])} trades.")
 
     def step(self):
         self.now = datetime.now(ET)

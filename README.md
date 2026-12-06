@@ -1,7 +1,7 @@
-# Lifeline 🫀
+# Lifeline 📈
 
 An AI trader that lives on its money. It trades a **paper** (pretend-money) Alpaca account at **real, live market prices**.
-Its money is its health. Lose half → it dies forever. The lower its health, the smaller it bets.
+The more money it has lost, the smaller it bets. If it ever loses half, it sells everything and stops for good.
 
 ## What it does
 - **Day trades** (main job): watches the first 15 minutes, then buys stocks that break out of that range
@@ -39,8 +39,8 @@ python agent.py --status   # how it's doing + rebuild docs/index.html
 ```
 
 ## Tweaking
-Everything is in `config.py`: starting money (`LIFELINE`), when it dies (`DEATH_LINE`), risk per trade, watchlist,
-long holds on/off, etc. To give it a new life after it dies, delete `state.json`.
+Everything is in `config.py`: starting money (`LIFELINE`), when it stops for good (`DEATH_LINE`), risk per trade, watchlist,
+long holds on/off, etc. To restart it after it stops, delete `state.json`.
 
 ## Honest notes
 - This is an experiment, not a money machine. Most day-trading strategies lose money after costs over time,

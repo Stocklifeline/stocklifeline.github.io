@@ -71,9 +71,6 @@ const cls = v => v >= 0 ? "win" : "loss";
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 let view = {tab: "trades", kind: "all", res: "all", sym: null, day: null};
 
-const health = D.equity / D.lifeline;
-const mood = !D.alive ? "Dead" : health >= 1.1 ? "Thriving" : health >= 1 ? "Healthy" : health >= .85 ? "Hurt" : health >= .7 ? "Wounded" : "Critical";
-const hColor = !D.alive ? "#59606d" : health >= 1 ? "var(--win)" : health >= .8 ? "var(--warn)" : "var(--loss)";
 const T = D.trades.slice().reverse();
 const wins = D.trades.filter(t => t.pnl > 0).length;
 const realized = D.trades.reduce((a, t) => a + t.pnl, 0);
@@ -100,28 +97,27 @@ function lineChart(pts, opts) {
 }
 
 function header() {
-  const bar = Math.max(0, Math.min(1, (health - D.death_line) / (1.5 - D.death_line)));
-  return `<h1>${D.alive ? "🫀" : "💀"} Lifeline <span class="mute small">paper trading · real market</span></h1>
-  <div class="mute small">Born ${esc(D.born || "—")}${D.died ? " · died " + esc(D.died) : ""} · updated ${esc(D.updated)}</div>
+  const pnl = D.equity - D.lifeline, ret = pnl / D.lifeline * 100;
+  return `<h1>📈 Lifeline <span class="mute small">paper trading · real market</span></h1>
+  <div class="mute small">Started ${esc(D.born || "—")} · updated ${esc(D.updated)}</div>
+  ${D.alive ? "" : `<div class="card" style="border-color:var(--loss)"><b class="loss">Stopped trading</b> <span class="mute small">on ${esc(D.died)} after losing half its money.</span></div>`}
   <div class="card"><div class="stats">
-    <div class="stat"><div class="l">Status</div><div class="v" style="color:${hColor}">${mood}</div></div>
-    <div class="stat"><div class="l">Health</div><div class="v" style="color:${hColor}">${(health * 100).toFixed(1)}%</div></div>
     <div class="stat"><div class="l">Money</div><div class="v">${money(D.equity)}</div></div>
+    <div class="stat"><div class="l">Return</div><div class="v ${cls(ret)}">${ret >= 0 ? "+" : ""}${ret.toFixed(2)}%</div></div>
     <div class="stat"><div class="l">Today</div><div class="v ${cls(todayPnl)}">${money(todayPnl, 1)}</div></div>
-    <div class="stat"><div class="l">All-time P&L</div><div class="v ${cls(D.equity - D.lifeline)}">${money(D.equity - D.lifeline, 1)}</div></div>
+    <div class="stat"><div class="l">All-time P&L</div><div class="v ${cls(pnl)}">${money(pnl, 1)}</div></div>
     <div class="stat"><div class="l">Win rate</div><div class="v">${D.trades.length ? Math.round(wins / D.trades.length * 100) + "%" : "—"}</div></div>
     <div class="stat"><div class="l">Trades</div><div class="v">${D.trades.length}</div></div>
     <div class="stat"><div class="l">Open now</div><div class="v">${D.open.length}</div></div>
-  </div>
-  <div class="bar"><div class="fill" style="width:${bar * 100}%;background:${hColor}"></div></div>
-  <div class="mute small" style="margin-top:6px">Started with ${money(D.lifeline)} · dies at ${money(D.lifeline * D.death_line)}</div></div>`;
+    <div class="stat"><div class="l">Started with</div><div class="v">${money(D.lifeline)}</div></div>
+  </div></div>`;
 }
 
 function moneyChart() {
   const pts = D.curve.map(c => [c[0].slice(5, 10), c[1]]);
   const marks = D.trades.map(t => ({i: D.curve.findIndex(c => c[0] >= t.exit_time), color: t.pnl >= 0 ? "var(--win)" : "var(--loss)", onclick: `openTrade(${t.id})`}));
   return `<div class="card"><b>Money over time</b> <span class="mute small">· tap a dot to see that trade</span>
-  ${lineChart(pts, {color: hColor, marks, lines: [{v: D.lifeline, color: "#5b6577", label: "start"}, {v: D.lifeline * D.death_line, color: "var(--loss)", label: "death", dash: 1, soft: health > .8}]})}</div>`;
+  ${lineChart(pts, {color: D.equity >= D.lifeline ? "var(--win)" : "var(--loss)", marks, lines: [{v: D.lifeline, color: "#5b6577", label: "start"}]})}</div>`;
 }
 
 function filtered() {
@@ -168,7 +164,7 @@ function tabOpen() {
   if (D.watch.length) s += `<div class="mute small" style="margin:14px 4px 4px">Watching today: ${D.watch.map(w => esc(w) + (D.scanned[w] ? "*" : "")).join(", ")}${Object.keys(D.scanned).length ? " <br>* found by scanning for unusual activity" : ""}</div>`;
   return s;
 }
-const ICON = {buy: "🟢", win: "✅", loss: "🔻", think: "💭", news: "📰", scan: "🔭", status: "❤️", birth: "🐣", death: "💀", error: "⚠️"};
+const ICON = {buy: "🟢", win: "✅", loss: "🔻", think: "💭", news: "📰", scan: "🔭", status: "📊", birth: "🚀", death: "🛑", error: "⚠️"};
 function tabLog() { return `<div class="log"><ul>${D.log.slice().reverse().map(e => `<li><span class="mute small">${esc(e.t.slice(5))}</span> ${ICON[e.kind] || "•"} ${esc(e.text)}</li>`).join("")}</ul></div>`; }
 
 function render() {
