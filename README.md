@@ -64,7 +64,7 @@ python agent.py --status   # how it's doing + rebuild docs/index.html
 ```
 
 ## Tweaking
-Everything is in `config.py`: starting money (`LIFELINE`), when it stops for good (`DEATH_LINE`), risk per trade, watchlist,
+Everything is in `config.py`: starting money (`LIFELINE`, now $100,000), when it stops for good (`DEATH_LINE`), risk per trade, watchlist,
 long holds on/off, etc. To restart it after it stops, delete `state.json`.
 
 ## Honest notes

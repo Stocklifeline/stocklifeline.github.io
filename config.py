@@ -13,7 +13,7 @@ TRADING_URL = "https://paper-api.alpaca.markets"   # paper only; the code refuse
 DATA_URL = "https://data.alpaca.markets"
 
 # ---------- Its life
-LIFELINE = 10_000        # paper dollars it's born with (kept separate from the rest of the account)
+LIFELINE = 100_000       # paper dollars it's born with (the whole default Alpaca paper account)
 DEATH_LINE = 0.50        # dies forever if its money falls to 50% of LIFELINE. Set 0.05 for "almost broke".
 
 # ---------- Day trading (all closed by 3:50pm, never held overnight)
