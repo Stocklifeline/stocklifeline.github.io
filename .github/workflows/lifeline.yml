@@ -1,11 +1,11 @@
 # Runs Lifeline on GitHub's servers every weekday, for free. You don't need your computer on.
-# Two runs per day (GitHub jobs max out at 6 hours; a trading day is 6.5).
-# The second run waits in line until the first finishes, then picks up where it left off.
+# GitHub jobs max out at 6 hours (a trading day is 6.5), and GitHub sometimes skips scheduled starts,
+# so it tries every 30 minutes. Only one copy runs at a time; the next waits in line and picks up where it left off.
 name: Lifeline
 on:
   schedule:
-    - cron: "35 13 * * 1-5"   # morning shift (it waits for the 9:30 ET open)
-    - cron: "35 18 * * 1-5"   # afternoon shift (runs until the close)
+    - cron: "7,37 13-20 * * 1-5"   # every 30 min on weekdays, 8am-4:30pm ET (backup starts in case
+                                   # GitHub skips one; extra starts just wait in line or exit right away)
   workflow_dispatch:          # "Run workflow" button to start it by hand
 permissions:
   contents: write

@@ -178,7 +178,6 @@ function worker() {
       <rect class="armR" x="56" y="102" width="46" height="9" rx="4.5" fill="#7aa7ff"/>
     </g>
     ${mode === "sleep" ? '<g fill="#8a94a6" font-weight="700"><text class="zz" x="66" y="48" font-size="12">z</text><text class="zz" x="72" y="40" font-size="15" style="animation-delay:.8s">z</text><text class="zz" x="78" y="32" font-size="18" style="animation-delay:1.6s">Z</text></g>' : ""}
-    <rect x="186" y="98" width="12" height="14" rx="2" fill="#e8edf4"/><path d="M198 101 q5 0 5 4 q0 4 -5 4" fill="none" stroke="#e8edf4" stroke-width="2"/>
   </svg>
   <div style="flex:1"><div class="mute small" style="margin-bottom:5px">${mode === "work" ? "🟢 Working" : mode === "sleep" ? "🌙 Off the clock" : "⚫ Stopped"}${mode === "work" ? ` · watching ${D.watch.length} stocks · ${D.open.length} open` : ""}</div>
     <div class="bubble">${esc(say)}</div></div>
