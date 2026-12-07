@@ -283,6 +283,8 @@ class Trader:
         del self.s["open"][key]
         d = self.s["days"].setdefault(self.now.strftime("%Y-%m-%d"), {"start": None, "end": None, "pnl": 0.0})
         d["pnl"] = round(d["pnl"] + pnl, 2)
+        if p["kind"] == "day" and t["r"] is not None:
+            self.learn(p["sym"], t["r"], int(p["entry_time"][11:13]))
         self.log("win" if pnl >= 0 else "loss",
                  f"Sold {p['sym']} at ${px:.2f}: {'+' if pnl >= 0 else '-'}${abs(pnl):,.2f} "
                  f"({t['pnl_pct']:+.2f}%). {reason}")
@@ -301,6 +303,33 @@ class Trader:
             return {"unit": "day", "pts": [[b["t"][:10], b["c"]] for b in bs]}
         except Exception:
             return {"unit": "min", "pts": []}
+
+    # ---------------------------------------------------------------- learning from its own trades
+    def learn(self, sym, r, hour):
+        """Remembers how each stock and each hour of the day has gone for it, and benches what keeps losing."""
+        mem = self.s.setdefault("learn", {"stocks": {}, "hours": {}, "bench": {}})
+        rs = mem["stocks"].setdefault(sym, [])
+        rs.append(r)
+        del rs[:-10]
+        hs = mem["hours"].setdefault(str(hour), [])
+        hs.append(r)
+        del hs[:-30]
+        streak = len(rs) >= config.LEARN_LOSS_STREAK and all(x < 0 for x in rs[-config.LEARN_LOSS_STREAK:])
+        slump = len(rs) >= 5 and sum(rs[-5:]) / 5 < config.LEARN_MIN_AVG_R
+        if streak or slump:
+            until = (self.now + timedelta(days=config.LEARN_BENCH_DAYS)).strftime("%Y-%m-%d")
+            mem["bench"][sym] = until
+            why = (f"lost {config.LEARN_LOSS_STREAK} trades in a row" if streak
+                   else f"averaged {sum(rs[-5:]) / 5:+.2f}R over its last 5 trades")
+            rs.clear()   # fresh start when it comes back
+            self.log("learn", f"Learned: {sym} {why} for me. Benching it until {until}, then giving it another chance.")
+
+    def benched(self, sym):
+        return self.s.get("learn", {}).get("bench", {}).get(sym, "") > self.now.strftime("%Y-%m-%d")
+
+    def bad_hour(self, hour):
+        hs = self.s.get("learn", {}).get("hours", {}).get(str(hour), [])
+        return len(hs) >= config.LEARN_HOUR_MIN_TRADES and sum(hs) / len(hs) < config.LEARN_MIN_AVG_R
 
     def manage_positions(self, minute):
         for key, p in list(self.s["open"].items()):
@@ -344,9 +373,17 @@ class Trader:
                 day["weak_logged"] = time.time()
                 self.log("think", "Overall market (SPY) is below its average price for the day. Not buying into weakness.")
             return
+        if self.bad_hour(self.now.hour):
+            if not day.get(f"badhour{self.now.hour}"):
+                day[f"badhour{self.now.hour}"] = True
+                hs = self.s["learn"]["hours"][str(self.now.hour)]
+                self.log("learn", f"Learned: my trades started in the {self.now.hour % 12 or 12}"
+                                  f"{'am' if self.now.hour < 12 else 'pm'} hour have averaged "
+                                  f"{sum(hs) / len(hs):+.2f}R over {len(hs)} trades. Sitting this hour out.")
+            return
         cands = []
         for sym in day["watch"]:
-            if sym in day["traded"] or f"day:{sym}" in self.s["open"]:
+            if sym in day["traded"] or f"day:{sym}" in self.s["open"] or self.benched(sym):
                 continue
             b5 = timemachine.to_5min(self.minute.get(sym) or [], self.now)
             if not b5:
@@ -418,7 +455,11 @@ class Trader:
         if day["halted"]:
             return
         start = day["start_equity"]
-        if start and self.equity() / start - 1 <= -config.DAILY_LOSS_LIMIT:
+        today = self.now.strftime("%Y-%m-%d")
+        # only day trades count here; an overnight move in a long hold shouldn't stop day trading
+        day_pnl = sum(t["pnl"] for t in self.s["trades"] if t["kind"] == "day" and t["exit_time"].startswith(today))
+        day_pnl += sum((self.price(p["sym"]) - p["entry"]) * p["qty"] for p in self.s["open"].values() if p["kind"] == "day")
+        if start and day_pnl / start <= -config.DAILY_LOSS_LIMIT:
             day["halted"] = True
             self.log("think", f"Down {config.DAILY_LOSS_LIMIT:.0%} today. Closing day trades and stopping until tomorrow.")
             for key in [k for k, p in self.s["open"].items() if p["kind"] == "day"]:

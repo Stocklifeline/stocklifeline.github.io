@@ -23,6 +23,7 @@ def write(state, path):
         "live_url": config.FIREBASE_URL if not state.get("title") else "",
         "title": state.get("title", "Lifeline"), "note": state.get("note"),
         "congress": state.get("congress", {}).get("trades", [])[:120],
+        "bench": state.get("learn", {}).get("bench", {}),
         "congress_checked": state.get("congress", {}).get("checked"),
         "updated": datetime.now(ZoneInfo("America/New_York")).strftime("%b %d, %I:%M %p ET"),
     }
@@ -235,10 +236,12 @@ function tabOpen() {
   let s = D.open.length ? D.open.map((p, i) => `<div class="row" onclick="openPos(${i})"><div><span class="sym">${esc(p.sym)}</span><span class="badge b-${p.kind}">${p.kind === "day" ? "day trade" : "long hold"}</span>
     <div class="mute small">since ${esc(p.entry_time.slice(5))} · in at $${p.entry.toFixed(2)} · now $${p.price.toFixed(2)}</div></div><b class="${cls(p.upnl)}">${money(p.upnl, 1)}</b></div>`).join("")
     : `<div class="empty">Not holding anything right now.</div>`;
+  const today = new Date().toISOString().slice(0, 10), benched = Object.entries(D.bench || {}).filter(([, u]) => u > today);
+  if (benched.length) s += `<div class="mute small" style="margin:14px 4px 4px">🪑 Benched (kept losing): ${benched.map(([k, u]) => esc(k) + " until " + esc(u.slice(5))).join(", ")}</div>`;
   if (D.watch.length) s += `<div class="mute small" style="margin:14px 4px 4px">Watching today: ${D.watch.map(w => esc(w) + (D.scanned[w] ? "*" : "")).join(", ")}${Object.keys(D.scanned).length ? " <br>* found by scanning for unusual activity" : ""}</div>`;
   return s;
 }
-const ICON = {buy: "🟢", win: "✅", loss: "🔻", think: "💭", news: "📰", scan: "🔭", status: "📊", birth: "🚀", death: "🛑", congress: "🏛️", error: "⚠️"};
+const ICON = {buy: "🟢", win: "✅", loss: "🔻", think: "💭", news: "📰", scan: "🔭", status: "📊", birth: "🚀", death: "🛑", congress: "🏛️", learn: "🧠", error: "⚠️"};
 function tabCongress() {
   const picks = Object.entries(D.scanned).filter(([, v]) => v.startsWith("Congress"));
   let s = `<div class="mute small" style="margin:0 4px 8px">Stock trades House members disclosed. They can report up to 45 days late, so Lifeline only <b>watches</b> what they bought and trades it only if its own rules fire.${D.congress_checked ? " Last checked " + esc(D.congress_checked) + "." : ""}</div>`;

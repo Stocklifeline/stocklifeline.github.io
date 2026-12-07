@@ -38,6 +38,12 @@ TM_MIN_SAMPLES = 8       # needs at least this many past signals to judge a stoc
 TM_MIN_AVG_R = 0.0       # skips a trade if the setup has averaged a loss on that stock (in units of risk)
 TM_SIM_RUNS = 2000       # simulated replays of the rest of the day
 
+# ---------- Learning from its own trades
+LEARN_LOSS_STREAK = 3        # a stock that loses 3 day trades in a row gets benched
+LEARN_MIN_AVG_R = -0.3       # ...or one averaging worse than -0.3R over its last 5 trades
+LEARN_BENCH_DAYS = 14        # how long a benched stock sits out
+LEARN_HOUR_MIN_TRADES = 10   # an hour of the day needs 10+ trades before it can judge that hour
+
 # ---------- Congress tracker (House members' stock-trade disclosures)
 CONGRESS_ENABLED = True
 CONGRESS_WATCH_DAYS = 14   # stocks bought by a member and disclosed in the last 14 days get watched
