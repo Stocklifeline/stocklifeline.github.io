@@ -85,7 +85,10 @@ class Alpaca:
     def tradable(self, symbol):
         try:
             a = self._req("GET", f"{config.TRADING_URL}/v2/assets/{symbol}")
-            return bool(a.get("tradable") and a.get("fractionable") and a.get("status") == "active")
+            name = (a.get("name") or "").lower()
+            wild = any(w in name for w in ("2x", "3x", "-2x", "-3x", "ultra", "leveraged", "inverse", " bear ",
+                                           " bull ", "daily target", "short "))
+            return bool(a.get("tradable") and a.get("fractionable") and a.get("status") == "active" and not wild)
         except AlpacaError:
             return False
 
