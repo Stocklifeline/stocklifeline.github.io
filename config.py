@@ -49,6 +49,12 @@ CONGRESS_ENABLED = True
 CONGRESS_WATCH_DAYS = 14   # stocks bought by a member and disclosed in the last 14 days get watched
 CONGRESS_MAX_WATCH = 3     # at most this many Congress picks added to the day watchlist
 
+# ---------- Budgeting
+CASH_RESERVE = 0.10      # always keeps 10% of its money in cash, never invested
+DRAWDOWN_HALF_AT = 0.15  # bets shrink when it's down from its best; half size once down 15% from its peak
+MAX_CORRELATION = 0.80   # won't hold two day trades in stocks that move almost in lockstep
+MIN_TARGET_PCT = 0.005   # skips trades whose target is under 0.5% away (fees/slippage would eat it)
+
 # ---------- Longer holds ("swing"), checked once a day near the close
 SWING_ENABLED = True
 SWING_WATCHLIST = ["SPY", "QQQ", "IWM", "DIA", "XLK", "XLF", "XLE", "XLV", "GLD", "TLT"]

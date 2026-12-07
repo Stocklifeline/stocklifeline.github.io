@@ -36,6 +36,7 @@ def run(days):
           "open": {}, "trades": [], "curve": [], "days": {}, "day": {}, "log": [], "prices": {},
           "lifeline": lifeline, "death_line": config.DEATH_LINE, "title": "Lifeline backtest"}
     eq = lifeline
+    peak = lifeline
     log = lambda d, k, t: st["log"].append({"t": d + " 16:00", "kind": k, "text": t})
 
     for d in test_days:
@@ -52,7 +53,9 @@ def run(days):
             avgvol[s] = sum(sum(bb["v"] for bb in S[s][x]) for x in prev) / len(prev) if prev else 0
         day_start, traded, opened, halted = eq, set(), {}, False
         st["days"][d] = {"start": round(eq, 2), "end": None, "pnl": 0.0}
-        caution = max(0.0, min(1.0, (eq / lifeline - config.DEATH_LINE) / (1 - config.DEATH_LINE)))
+        peak = max(peak, eq)
+        dd_factor = max(0.5, 1 - 0.5 * (1 - eq / peak) / config.DRAWDOWN_HALF_AT)
+        caution = max(0.0, min(1.0, (eq / lifeline - config.DEATH_LINE) / (1 - config.DEATH_LINE), dd_factor))
         def close(s, k, exit_px, how):
             nonlocal eq
             p, bars = opened[s], S[s][d]
@@ -109,7 +112,7 @@ def run(days):
                 if s in traded or s in opened or k >= len(bars):
                     continue
                 sig = tm.orb_signal(bars, k)
-                if not sig:
+                if not sig or (sig["target"] - sig["entry"]) / sig["entry"] < config.MIN_TARGET_PCT:
                     continue
                 elapsed = max(0.05, (tm.minute_of(bars[k]["t"]) + 5) / 390)
                 rvol = sum(x["v"] for x in bars[:k + 1]) / (avgvol[s] * elapsed) if avgvol[s] else 0
@@ -127,7 +130,13 @@ def run(days):
                 if per <= 0:
                     continue
                 used = sum(p["qty"] * p["entry"] for p in opened.values())
-                dollars = min(eq * config.RISK_PER_TRADE * caution / per * entry, eq * config.MAX_POSITION, eq - used)
+                at_risk = sum(max(0.0, (p["entry"] - p["stop"]) * p["qty"]) for p in opened.values())
+                budget = day_start * config.DAILY_LOSS_LIMIT + min(0.0, eq - day_start) - at_risk
+                risk = eq * config.RISK_PER_TRADE * caution
+                if budget < risk * 0.5:
+                    break
+                risk = min(risk, budget)
+                dollars = min(risk / per * entry, eq * config.MAX_POSITION, eq * (1 - config.CASH_RESERVE) - used)
                 if dollars < 5:
                     continue
                 opened[s] = {"i": k, "qty": dollars / entry, "entry": entry, "stop": sig["stop"], "init_stop": sig["stop"],

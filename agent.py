@@ -97,7 +97,10 @@ class Trader:
     def caution(self):
         """1.0 at full health, shrinking to 0 at the death line. Never more than 1.0, even when winning."""
         room = (self.health() - self.s["death_line"]) / (1 - self.s["death_line"])
-        return max(0.0, min(1.0, room))
+        peak = max(self.s.get("peak", self.s["lifeline"]), self.equity())
+        dd = 1 - self.equity() / peak   # how far below its best it is
+        dd_factor = max(0.5, 1 - 0.5 * dd / config.DRAWDOWN_HALF_AT)
+        return max(0.0, min(1.0, room, dd_factor))
 
     def mood(self):
         h = self.health()
@@ -391,6 +394,8 @@ class Trader:
             sig = timemachine.orb_signal(b5, len(b5) - 1)
             if not sig:
                 continue
+            if (sig["target"] - sig["entry"]) / sig["entry"] < config.MIN_TARGET_PCT:
+                continue
             snap = self.snapshot(sym)
             if not snap or snap["rvol"] < config.MIN_RVOL:
                 continue
@@ -409,18 +414,39 @@ class Trader:
                           {"history": st, "scope": scope, "text": tm_text, "sim": mc}))
         cands.sort(key=lambda x: x[0], reverse=True)
         slots = config.MAX_OPEN_DAY - len(open_day)
-        for _, sym, sig, snap, ns, arts, odds in cands[:slots]:
+        for _, sym, sig, snap, ns, arts, odds in cands:
+            if len([p for p in self.s["open"].values() if p["kind"] == "day"]) >= config.MAX_OPEN_DAY:
+                break
             eq = self.equity()
+            # --- don't double up: skip stocks that move in lockstep with one it already holds
+            twin = next((p["sym"] for p in self.s["open"].values() if p["kind"] == "day"
+                         and self.correlation(sym, p["sym"]) >= config.MAX_CORRELATION), None)
+            if twin:
+                self.log("think", f"Skipped {sym}: it moves almost exactly like {twin}, which I already hold. "
+                                  f"That would be one big bet, not two.")
+                day["traded"].append(sym)
+                continue
+            # --- daily risk budget: all open stops together can't push today past the loss limit
+            budget = self.risk_budget_left()
             risk_dollars = eq * config.RISK_PER_TRADE * self.caution() * (1.25 if ns >= 2 else 1.0)
+            if budget < risk_dollars * 0.5:
+                if not day.get("budget_logged"):
+                    day["budget_logged"] = True
+                    self.log("think", f"Risk budget for today is used up (${budget:,.2f} left). No new trades "
+                                      f"until some open ones finish.")
+                break
+            risk_dollars = min(risk_dollars, budget)
             per_share = sig["entry"] - sig["stop"]
-            dollars = min(risk_dollars / per_share * sig["entry"], eq * config.MAX_POSITION, self.s["cash"] - 1)
+            spendable = self.s["cash"] - eq * config.CASH_RESERVE   # always keep a cash cushion
+            dollars = min(risk_dollars / per_share * sig["entry"], eq * config.MAX_POSITION, spendable)
             news_txt = (f" News is positive ({ns:+d}): \"{arts[0]['headline']}\"." if ns > 0 and arts
                         else " No bad news.")
             sim = odds["sim"]
             sim_txt = (f" Simulation (2,000 replays of today): target first {sim['target_pct']}%, stop first "
                        f"{sim['stop_pct']}%." if sim else "")
+            budget_txt = f" Risking ${min(dollars / sig['entry'] * per_share, risk_dollars):,.2f} of today's ${budget:,.2f} risk budget."
             why = (f"5-minute candle closed above its opening-range high (${sig['or_high']:.2f}) on {snap['rvol']:.1f}x "
-                   f"normal volume (big money moving it), above VWAP ${sig['vwap']:.2f}.{news_txt} {odds['text']}{sim_txt}")
+                   f"normal volume (big money moving it), above VWAP ${sig['vwap']:.2f}.{news_txt} {odds['text']}{sim_txt}{budget_txt}")
             levels = {"or_high": sig["or_high"], "or_low": sig["or_low"], "vwap": round(sig["vwap"], 4)}
             if self.open_trade("day", sym, dollars, self.price(sym) or sig["entry"], why, stop=sig["stop"],
                                news=[{"h": a["headline"], "s": a["score"], "u": a["url"]} for a in arts[:3]],
@@ -446,6 +472,28 @@ class Trader:
             self.hist[s] = {"sessions": sess, "results": timemachine.history(sess)}
         allres = [r for h in self.hist.values() for r in h["results"]]
         self.pooled = timemachine.summarize(allres)
+
+    def risk_budget_left(self):
+        """Today's loss limit minus losses already taken minus what open day trades could still lose."""
+        start = self.s["day"].get("start_equity") or self.equity()
+        today = self.now.strftime("%Y-%m-%d")
+        realized = sum(t["pnl"] for t in self.s["trades"] if t["kind"] == "day" and t["exit_time"].startswith(today))
+        at_risk = sum(max(0.0, (self.price(p["sym"]) - p["stop"]) * p["qty"])
+                      for p in self.s["open"].values() if p["kind"] == "day" and p.get("stop"))
+        return start * config.DAILY_LOSS_LIMIT + min(0.0, realized) - at_risk
+
+    def correlation(self, a, b):
+        """How closely two stocks' daily moves matched over the Time Machine's history (-1 to 1)."""
+        sa, sb = self.hist.get(a, {}).get("sessions", {}), self.hist.get(b, {}).get("sessions", {})
+        days = sorted(set(sa) & set(sb))
+        if len(days) < 15:
+            return 0.0
+        ra = [sa[d][-1]["c"] / sa[d][0]["o"] - 1 for d in days]
+        rb = [sb[d][-1]["c"] / sb[d][0]["o"] - 1 for d in days]
+        ma, mb = sum(ra) / len(ra), sum(rb) / len(rb)
+        cov = sum((x - ma) * (y - mb) for x, y in zip(ra, rb))
+        va, vb = sum((x - ma) ** 2 for x in ra), sum((y - mb) ** 2 for y in rb)
+        return cov / (va * vb) ** 0.5 if va and vb else 0.0
 
     def hist_stats(self, sym):
         return timemachine.summarize(self.hist.get(sym, {}).get("results", []))
@@ -505,7 +553,7 @@ class Trader:
             if cool.get(s, "") > self.now.strftime("%Y-%m-%d"):
                 self.log("think", f"Skipping {s} as a long hold: it hit its stop loss recently. Waiting until {cool[s]}.")
                 continue
-            dollars = min(budget / config.SWING_HOLDINGS, self.s["cash"] - 1)
+            dollars = min(budget / config.SWING_HOLDINGS, self.s["cash"] - self.equity() * config.CASH_RESERVE)
             why = (f"Up {mom:.1%} over 3 months and above its 100-day average (${sma:.2f}): a steady uptrend "
                    f"worth holding. Stop loss {config.SWING_STOP:.0%} below entry.")
             self.open_trade("swing", s, dollars, last, why)
@@ -556,6 +604,7 @@ class Trader:
         self.look_for_day_trades(minute)
         if config.SWING_ENABLED and not day["swing_done"] and minute >= self.flatten_min() + 2:
             self.swing_review()
+        self.s["peak"] = round(max(self.s.get("peak", self.s["lifeline"]), self.equity()), 2)
         self.s["days"][day["date"]]["end"] = round(self.equity(), 2)
         self.add_curve()
 
