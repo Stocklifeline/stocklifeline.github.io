@@ -157,11 +157,15 @@ function worker() {
   <svg viewBox="0 0 220 170" aria-label="Lifeline worker">
     <rect x="0" y="150" width="220" height="20" fill="#141922"/>
     <rect x="70" y="112" width="150" height="8" rx="2" fill="#5b4632"/><rect x="200" y="120" width="8" height="32" fill="#4a3928"/>
-    <g class="${mode === "work" ? "scr" : ""}"><rect x="112" y="44" width="92" height="62" rx="5" fill="#222a36" stroke="#3a4352" stroke-width="3"/>
-      <rect x="117" y="49" width="82" height="52" rx="2" fill="${mode === "stopped" ? "#05070a" : mode === "sleep" ? "#0b1a14" : "#0a1d16"}"/>
-      ${mode === "stopped" ? "" : `<g transform="translate(117,50)" opacity="${mode === "sleep" ? .35 : 1}"><polyline points="${chart}" fill="none" stroke="${col}" stroke-width="2.5" stroke-linejoin="round"/>
-      <text x="6" y="47" fill="${col}" font-size="8" font-weight="700">${money(todayPnl, 1)}</text></g>`}</g>
-    <rect x="152" y="106" width="12" height="8" fill="#3a4352"/><rect x="100" y="108" width="54" height="5" rx="2" fill="#2c3440"/>
+    ${mode === "stopped" ? "" : `<polygon class="${mode === "work" ? "scr" : ""}" points="145,52 145,102 104,92 104,64" fill="url(#glow)" opacity="${mode === "sleep" ? .15 : .55}"/>`}
+    <defs><linearGradient id="glow" x1="1" y1="0" x2="0" y2="0"><stop offset="0" stop-color="#9cc0ff" stop-opacity=".35"/><stop offset="1" stop-color="#9cc0ff" stop-opacity="0"/></linearGradient></defs>
+    <g transform="rotate(-6 152 78)">
+      <rect x="146" y="46" width="9" height="62" rx="3" fill="#2a3240" stroke="#465062" stroke-width="2"/>
+      <rect x="144" y="48" width="3" height="58" rx="1.5" fill="${mode === "stopped" ? "#1a1f28" : "#bcd4ff"}" opacity="${mode === "sleep" ? .4 : 1}"/>
+      <rect x="155" y="66" width="8" height="18" rx="3" fill="#323b4a"/>
+    </g>
+    <rect x="160" y="80" width="6" height="32" rx="2" fill="#3a4352"/><rect x="146" y="108" width="34" height="5" rx="2.5" fill="#3a4352"/>
+    <rect x="96" y="108" width="40" height="5" rx="2" fill="#2c3440"/>
     <rect x="22" y="128" width="46" height="8" rx="3" fill="#30384a"/><rect x="42" y="136" width="5" height="16" fill="#30384a"/>
     <rect x="16" y="78" width="10" height="54" rx="4" fill="#30384a"/>
     <g class="body" ${mode === "sleep" ? 'transform="rotate(6 50 110)"' : ""}>
