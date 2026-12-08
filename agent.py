@@ -650,6 +650,7 @@ def main():
 
     t0 = time.time()
     trader = Trader(state, b)
+    cleaned = False
     sync = bool(os.environ.get("LIFELINE_GIT_SYNC"))
     while True:
         clock = b.clock()
@@ -662,6 +663,14 @@ def main():
             time.sleep(min(wait + 5, 300))
             continue
         trader.close_min = mins_since_open(parse_t(clock["next_close"]).astimezone(ET))
+        # one-time housekeeping: sell leftovers that aren't part of the bot's records (not counted as trades)
+        for sym, qty in list(state.get("cleanup", {}).items()):
+            try:
+                if b.market_order(sym, "sell", qty):
+                    print(f"Housekeeping: sold leftover {qty:g} {sym}.", flush=True)
+                    del state["cleanup"][sym]
+            except AlpacaError as e:
+                print(f"Housekeeping sell of {sym} failed: {e}", flush=True)
         try:
             trader.step()
         except AlpacaError as e:
