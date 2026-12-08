@@ -681,7 +681,12 @@ def main():
             trader.last_sync = time.time()
             git_sync()
         live.publish(state)
-        if not state["alive"] or (time.time() - t0) / 60 > args.max_minutes:
+        if not state["alive"]:
+            break
+        if (time.time() - t0) / 60 > args.max_minutes:
+            # out of time for this run while the market is still open: ask for the next shift
+            open(".handoff", "w").write("1")
+            print("Run time is up; handing off to a fresh run.", flush=True)
             break
         # Between trading checks, keep the live dashboard fresh every few seconds.
         next_step = time.time() + config.CHECK_EVERY_SEC

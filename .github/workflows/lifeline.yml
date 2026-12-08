@@ -6,9 +6,10 @@ on:
   schedule:
     - cron: "7,37 13-20 * * 1-5"   # every 30 min on weekdays, 8am-4:30pm ET (backup starts in case
                                    # GitHub skips one; extra starts just wait in line or exit right away)
-  workflow_dispatch:          # "Run workflow" button to start it by hand
+  workflow_dispatch:          # "Run workflow" button, the outside timer (cron-job.org), and the hand-off use this
 permissions:
   contents: write
+  actions: write     # lets a run start the next one when it hits GitHub's 6-hour limit
 concurrency:
   group: lifeline
   cancel-in-progress: false
@@ -36,4 +37,10 @@ jobs:
         run: |
           git config user.name "lifeline-bot"
           git config user.email "lifeline-bot@users.noreply.github.com"
-          python agent.py --max-minutes 340 --wait-minutes 120
+          python agent.py --max-minutes 340 --wait-minutes 330
+      - name: Hand off to the next run
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -f .handoff ]; then gh workflow run lifeline.yml --ref "${{ github.event.repository.default_branch }}"; fi

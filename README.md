@@ -39,6 +39,18 @@ The more money it has lost, the smaller it bets. If it ever loses half, it sells
 6. **Start it** — **Actions** tab → enable workflows. It then runs by itself every weekday.
    To test now, tap **Lifeline → Run workflow** (if the market is closed it just says so and stops).
 
+## Reliable start (recommended): free outside timer
+GitHub's own schedule often starts runs late or skips them. A free timer at cron-job.org fixes that.
+1. GitHub → your profile picture → **Settings → Developer settings → Personal access tokens → Fine-grained tokens →
+   Generate new token**. Resource owner: **Stocklifeline**. Repository access: only `stocklifeline.github.io`.
+   Permissions → **Actions: Read and write**. Generate and copy the token.
+2. cron-job.org → free account → **Create cronjob**:
+   - URL: `https://api.github.com/repos/Stocklifeline/stocklifeline.github.io/actions/workflows/lifeline.yml/dispatches`
+   - Schedule: every 30 minutes, Monday–Friday, 9:00am–3:30pm, time zone America/New_York
+   - Advanced → Request method **POST**; headers `Authorization: Bearer <your token>` and
+     `Accept: application/vnd.github+json`; request body `{"ref":"main"}`
+3. Save. Extra starts are harmless: only one copy of the bot runs at a time.
+
 ## Live updates every few seconds (optional, free)
 GitHub Pages only rebuilds every few minutes. For a dashboard that updates live, the bot can send its numbers to a
 free Firebase Realtime Database every 5 seconds and the page listens to it.
