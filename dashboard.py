@@ -155,7 +155,7 @@ function worker() {
   const mouth = mode === "stopped" || (!up && mode === "work") ? "M-5 6 Q0 2 5 6" : "M-5 4 Q0 8 5 4";
   const chart = up ? "8,40 18,34 28,37 38,26 48,29 58,18 68,20 78,10" : "8,12 18,18 28,15 38,26 48,23 58,32 68,30 78,40";
   return `<div class="card"><div class="worker ${mode === "work" ? "" : mode}">
-  <svg viewBox="0 0 220 170" aria-label="Lifeline worker">
+  <svg viewBox="0 0 220 170" aria-label="Gwolf, the Lifeline worker">
     <rect x="0" y="150" width="220" height="20" fill="#141922"/>
     <rect x="70" y="112" width="150" height="8" rx="2" fill="#5b4632"/><rect x="200" y="120" width="8" height="32" fill="#4a3928"/>
     ${mode === "stopped" ? "" : `<polygon class="${mode === "work" ? "scr" : ""}" points="145,52 145,102 104,92 104,64" fill="url(#glow)" opacity="${mode === "sleep" ? .15 : .55}"/>`}
@@ -167,6 +167,7 @@ function worker() {
     </g>
     <rect x="160" y="80" width="6" height="32" rx="2" fill="#3a4352"/><rect x="146" y="108" width="34" height="5" rx="2.5" fill="#3a4352"/>
     <rect x="96" y="108" width="40" height="5" rx="2" fill="#2c3440"/>
+    <rect x="168" y="120" width="30" height="11" rx="2" fill="#c9a24a"/><text x="183" y="128.5" font-size="7" font-weight="800" text-anchor="middle" fill="#2a2018">GWOLF</text>
     <rect x="22" y="128" width="46" height="8" rx="3" fill="#30384a"/><rect x="42" y="136" width="5" height="16" fill="#30384a"/>
     <rect x="16" y="78" width="10" height="54" rx="4" fill="#30384a"/>
     <g class="body" ${mode === "sleep" ? 'transform="rotate(6 50 110)"' : ""}>
@@ -184,7 +185,7 @@ function worker() {
     </g>
     ${mode === "sleep" ? '<g fill="#8a94a6" font-weight="700"><text class="zz" x="66" y="48" font-size="12">z</text><text class="zz" x="72" y="40" font-size="15" style="animation-delay:.8s">z</text><text class="zz" x="78" y="32" font-size="18" style="animation-delay:1.6s">Z</text></g>' : ""}
   </svg>
-  <div style="flex:1"><div class="mute small" style="margin-bottom:5px">${mode === "work" ? "🟢 Working" : mode === "sleep" ? "🌙 Off the clock" : "⚫ Stopped"}${mode === "work" ? ` · watching ${D.watch.length} stocks · ${D.open.length} open` : ""}</div>
+  <div style="flex:1"><div class="mute small" style="margin-bottom:5px"><b style="color:var(--text);font-size:15px">Gwolf</b> · ${mode === "work" ? "🟢 Working" : mode === "sleep" ? "🌙 Off the clock" : "⚫ Stopped"}${mode === "work" ? ` · watching ${D.watch.length} stocks · ${D.open.length} open` : ""}</div>
     <div class="bubble">${esc(say)}</div></div>
   </div></div>`;
 }
