@@ -178,7 +178,6 @@ function header() {
   return `<h1 style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><img src="favicon.svg" alt="" width="34" height="34" style="border-radius:9px"><span>${esc(D.title).replace("Lifeline", 'Life<span style="color:var(--win)">line</span>')}</span> <span class="mute small">${bt ? "replay of past real days" : "paper trading · real market"}</span></h1>
   <div class="mute small">${bt ? "First day " : "Started "}${esc(D.born || "—")} · <span id="upd">${LIVE ? "" : "updated " + esc(D.updated)}</span> · <a href="${bt ? "index.html" : "backtest.html"}">${bt ? "← live bot" : "backtest →"}</a></div>
   ${D.note ? `<div class="card" style="font-size:14px">${esc(D.note)}</div>` : ""}
-  ${bt ? "" : modeBar()}
   ${D.alive ? "" : `<div class="card" style="border-color:var(--loss)"><b class="loss">Stopped trading</b> <span class="mute small">on ${esc(D.died)} after losing half its money.</span></div>`}
   <div class="card"><div class="stats">
     <div class="stat"><div class="l">Money</div><div class="v">${money(D.equity)}</div></div>
