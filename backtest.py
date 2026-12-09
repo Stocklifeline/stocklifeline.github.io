@@ -104,7 +104,7 @@ def run(days):
             if halted or len(opened) >= config.MAX_OPEN_DAY or len(traded) >= config.MAX_DAY_TRADES:
                 continue
             spy = S["SPY"].get(d, [])[:k + 1]
-            if len(spy) == k + 1 and spy[-1]["c"] < tm.vwap(spy):
+            if config.MARKET_FILTER and len(spy) == k + 1 and spy[-1]["c"] < tm.vwap(spy):
                 continue
             cands = []
             for s in config.DAY_WATCHLIST:
@@ -166,4 +166,9 @@ def run(days):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--days", type=int, default=60)
-    run(ap.parse_args().days)
+    ap.add_argument("--rogue", action="store_true", help="test rogue-mode settings")
+    args = ap.parse_args()
+    if args.rogue:
+        import modes
+        modes.apply("rogue")
+    run(args.days)

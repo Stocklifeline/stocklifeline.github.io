@@ -73,12 +73,12 @@ class Alpaca:
             "symbols": ",".join(symbols), "start": start, "limit": limit, "sort": "desc"})
         return r.get("news") or []
 
-    def most_active(self, top=20):
+    def most_active(self, top=50):
         r = self._req("GET", f"{config.DATA_URL}/v1beta1/screener/stocks/most-actives",
                       params={"by": "volume", "top": top})
         return [x["symbol"] for x in r.get("most_actives", [])]
 
-    def movers(self, top=20):
+    def movers(self, top=50):
         r = self._req("GET", f"{config.DATA_URL}/v1beta1/screener/stocks/movers", params={"top": top})
         return [(x["symbol"], x["percent_change"], x["price"]) for x in r.get("gainers", [])]
 

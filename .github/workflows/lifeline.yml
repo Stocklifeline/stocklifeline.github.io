@@ -10,6 +10,7 @@ on:
 permissions:
   contents: write
   actions: write     # lets a run start the next one when it hits GitHub's 6-hour limit
+  issues: write      # reads and closes the ROGUE / NORMAL mode buttons
 concurrency:
   group: lifeline
   cancel-in-progress: false
@@ -33,6 +34,7 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           FIREBASE_URL: ${{ secrets.FIREBASE_URL }}
           FIREBASE_SECRET: ${{ secrets.FIREBASE_SECRET }}
+          GH_TOKEN: ${{ github.token }}
           LIFELINE_GIT_SYNC: "1"     # saves memory + updates the dashboard every 15 min
         run: |
           git config user.name "lifeline-bot"

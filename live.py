@@ -31,7 +31,7 @@ def snapshot(state, mode="work"):
     return {"t": int(time.time()), "mode": mode, "alive": state["alive"], "equity": round(eq, 2),
             "today": round(eq - start, 2) if start else 0.0, "today_date": day.get("date"),
             "open": opens, "log": state["log"][-12:], "trades_n": len(state["trades"]),
-            "recent": recent, "watch": day.get("watch", [])}
+            "recent": recent, "watch": day.get("watch", []), "mode": state.get("mode", "normal")}
 
 
 def publish(state, mode="work"):

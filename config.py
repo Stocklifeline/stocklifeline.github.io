@@ -17,9 +17,14 @@ LIFELINE = 100_000       # paper dollars it's born with (the whole default Alpac
 DEATH_LINE = 0.50        # dies forever if its money falls to 50% of LIFELINE. Set 0.05 for "almost broke".
 
 # ---------- Day trading (all closed by 3:50pm, never held overnight)
-DAY_WATCHLIST = ["SPY", "QQQ", "AAPL", "MSFT", "NVDA", "AMD", "TSLA", "META", "AMZN", "GOOGL"]
+DAY_WATCHLIST = [        # big, heavily traded names (tight prices, lots of volume)
+    "SPY", "QQQ", "IWM", "DIA",
+    "AAPL", "MSFT", "NVDA", "AMD", "TSLA", "META", "AMZN", "GOOGL", "NFLX", "AVGO", "ORCL", "CRM", "ADBE",
+    "INTC", "MU", "QCOM", "TSM", "PLTR", "SMCI", "ARM", "SHOP", "UBER", "COIN", "HOOD", "MSTR", "SNOW",
+    "JPM", "BAC", "GS", "XOM", "CVX", "BA", "CAT", "DIS", "NKE", "WMT", "COST", "LLY", "UNH", "PFE", "MRNA",
+    "SOFI", "RIVN", "DKNG", "ABNB", "PYPL"]
 SCAN_MOVERS = True       # also hunt the day's most-active stocks and biggest movers
-MAX_SCANNED = 8          # how many scanned stocks it adds to the watchlist
+MAX_SCANNED = 20         # how many scanned stocks it adds to the watchlist each day
 MIN_PRICE = 10           # ignore cheap/penny stocks
 OPENING_RANGE_MIN = 15   # watches the first 15 minutes before trading
 RISK_PER_TRADE = 0.01    # at full health, a losing trade costs at most ~1% of its money
@@ -63,6 +68,27 @@ SWING_HOLDINGS = 2
 SWING_STOP = 0.08        # sells if a hold falls 8% below what it paid
 MOMENTUM_DAYS = 63
 TREND_DAYS = 100
+
+# ---------- Rogue mode (flip it with the button on the dashboard)
+# Everything above is NORMAL mode. In rogue mode these settings replace them.
+# Rogue still has stop losses, no borrowing, and still stops for good at the death line.
+ROGUE = {
+    "RISK_PER_TRADE": 0.03,      # risks ~3% per trade instead of 1%
+    "MAX_POSITION": 0.50,        # up to half its money in one trade
+    "MAX_OPEN_DAY": 5,
+    "MAX_DAY_TRADES": 15,
+    "DAILY_LOSS_LIMIT": 0.06,    # can lose up to 6% in a day before stopping
+    "CASH_RESERVE": 0.0,         # no cash cushion
+    "MIN_RVOL": 1.0,             # takes breakouts on normal volume too
+    "TM_MIN_AVG_R": -0.2,        # takes setups even with slightly losing history
+    "NO_NEW_TRADES_AFTER": "15:15",
+    "MARKET_FILTER": False,      # buys even when the overall market is weak
+    "SWING_MAX": 0.60,
+    "DRAWDOWN_HALF_AT": 0.40,    # barely shrinks bets after a dip
+}
+MARKET_FILTER = True             # normal mode: no buying when SPY is below its daily average
+GITHUB_REPO = os.environ.get("GITHUB_REPOSITORY", "Stocklifeline/stocklifeline.github.io")
+GITHUB_TOKEN = os.environ.get("GH_TOKEN", "")
 
 # ---------- Loop
 CHECK_EVERY_SEC = 60

@@ -7,6 +7,10 @@ on:
       days:
         description: "How many past trading days to test"
         default: "60"
+      rogue:
+        description: "Test rogue mode settings instead of normal"
+        type: boolean
+        default: false
 permissions:
   contents: write
 concurrency:
@@ -27,7 +31,7 @@ jobs:
         env:
           ALPACA_KEY: ${{ secrets.ALPACA_KEY }}
           ALPACA_SECRET: ${{ secrets.ALPACA_SECRET }}
-        run: python backtest.py --days ${{ github.event.inputs.days }}
+        run: python backtest.py --days ${{ github.event.inputs.days }} ${{ github.event.inputs.rogue == 'true' && '--rogue' || '' }}
       - name: Save results
         run: |
           git config user.name "lifeline-bot"

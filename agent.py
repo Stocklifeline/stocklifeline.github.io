@@ -23,6 +23,7 @@ from news import NewsDesk
 import timemachine
 import congress
 import live
+import modes
 
 ET = ZoneInfo("America/New_York")
 
@@ -204,8 +205,8 @@ class Trader:
         if scanned() >= config.MAX_SCANNED:
             return
         try:
-            gainers = {s: (pct, px) for s, pct, px in self.b.movers(30)}
-            active = self.b.most_active(30)
+            gainers = {s: (pct, px) for s, pct, px in self.b.movers(50)}
+            active = self.b.most_active(50)
         except AlpacaError as e:
             self.log("think", f"Market scan failed: {e}")
             return
@@ -371,7 +372,7 @@ class Trader:
                 or self.caution() <= 0):
             return
         spy = self.snapshot("SPY")
-        if spy and spy["close"] < spy["vwap"]:
+        if config.MARKET_FILTER and spy and spy["close"] < spy["vwap"]:
             if time.time() - day["weak_logged"] > 1800:
                 day["weak_logged"] = time.time()
                 self.log("think", "Overall market (SPY) is below its average price for the day. Not buying into weakness.")
@@ -649,7 +650,10 @@ def main():
         sys.exit("Not enough cash in the paper account for the LIFELINE.")
 
     t0 = time.time()
+    modes.apply(state.get("mode", "normal"))
     trader = Trader(state, b)
+    modes.check_commands(state, trader.log)
+    last_mode_check = time.time()
     cleaned = False
     sync = bool(os.environ.get("LIFELINE_GIT_SYNC"))
     while True:
@@ -671,6 +675,9 @@ def main():
                     del state["cleanup"][sym]
             except AlpacaError as e:
                 print(f"Housekeeping sell of {sym} failed: {e}", flush=True)
+        if time.time() - last_mode_check > 50:
+            last_mode_check = time.time()
+            modes.check_commands(state, trader.log)
         try:
             trader.step()
         except AlpacaError as e:

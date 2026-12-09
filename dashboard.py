@@ -21,6 +21,7 @@ def write(state, path):
         "watch": state["day"].get("watch", []), "scanned": state["day"].get("scanned", {}),
         "swing_stop": config.SWING_STOP,
         "live_url": config.FIREBASE_URL if not state.get("title") else "",
+        "mode": state.get("mode", "normal"), "repo": config.GITHUB_REPO,
         "title": state.get("title", "Lifeline"), "note": state.get("note"),
         "congress": state.get("congress", {}).get("trades", [])[:120],
         "bench": state.get("learn", {}).get("bench", {}),
@@ -98,32 +99,86 @@ function recompute() {
   todayPnl = LIVE ? LIVE.today : (D.today && D.days[D.today] && D.days[D.today].start ? D.equity - D.days[D.today].start : 0);
 }
 
+const CH = {}; let chN = 0;
 function lineChart(pts, opts) {
-  // pts: [[label, value]], opts: {h, lines:[{v,color,label,dash}], marks:[{i,color,label,onclick}]}
-  const W = 760, H = opts.h || 230, pl = 8, pr = 54, pt = 12, pb = 24;
+  // pts: [[label, value]]; opts: {h, color, lines:[{v,color,label,dash,soft}], marks:[{i,color,label,onclick}], full:[labels], fmt}
+  const W = 760, H = opts.h || 300, pl = 8, pr = 8, pt = 16, pb = 34;
   if (pts.length < 2) return `<div class="empty">Not enough data yet — the chart fills in as it trades.</div>`;
   const vals = pts.map(p => p[1]).concat((opts.lines || []).filter(l => l.v != null && !l.soft).map(l => l.v));
-  let lo = Math.min(...vals), hi = Math.max(...vals); const pad = (hi - lo) * .08 || hi * .01; lo -= pad; hi += pad;
+  let lo = Math.min(...vals), hi = Math.max(...vals); const pad = (hi - lo) * .1 || hi * .01; lo -= pad; hi += pad;
   const x = i => pl + i / (pts.length - 1) * (W - pl - pr), y = v => pt + (hi - v) / (hi - lo) * (H - pt - pb);
-  let s = `<svg viewBox="0 0 ${W} ${H}" width="100%">`;
+  const id = "ch" + (++chN);
+  CH[id] = {pts, full: opts.full || pts.map(p => p[0]), W, H, pl, pr, pt, pb, lo, hi, fmt: opts.fmt || (v => money(v))};
+  let s = `<svg id="${id}" class="chart" viewBox="0 0 ${W} ${H}" width="100%" style="touch-action:pan-y;user-select:none;-webkit-user-select:none">`;
+  const used = [];
   (opts.lines || []).forEach(l => { if (l.v == null || l.v < lo || l.v > hi) return;
+    let ty = y(l.v) - 7; if (used.some(u => Math.abs(u - ty) < 22)) ty = y(l.v) + 22;   // don't stack labels
+    if (used.some(u => Math.abs(u - ty) < 22)) ty = null;
+    if (ty != null) used.push(ty);
     s += `<line x1="${pl}" x2="${W - pr}" y1="${y(l.v)}" y2="${y(l.v)}" stroke="${l.color}" stroke-width="1.3" ${l.dash ? 'stroke-dasharray="5 4"' : ""}/>`
-       + `<text x="${W - pr + 4}" y="${y(l.v) + 4}" fill="${l.color}" font-size="11">${esc(l.label)}</text>`; });
+       + (ty != null ? `<text x="${pl + 4}" y="${ty}" fill="${l.color}" font-size="19">${esc(l.label)}</text>` : ""); });
   const d = pts.map((p, i) => (i ? "L" : "M") + x(i).toFixed(1) + "," + y(p[1]).toFixed(1)).join("");
-  s += `<path d="${d}" fill="none" stroke="${opts.color || "var(--accent)"}" stroke-width="2.2" stroke-linejoin="round"/>`;
-  [0, Math.floor((pts.length - 1) / 2), pts.length - 1].forEach(i => s += `<text x="${Math.min(Math.max(x(i), 20), W - pr - 20)}" y="${H - 6}" fill="var(--mute)" font-size="11" text-anchor="middle">${esc(pts[i][0])}</text>`);
+  s += `<path d="${d}" fill="none" stroke="${opts.color || "var(--accent)"}" stroke-width="3.5" stroke-linejoin="round"/>`;
+  [[0, "start"], [Math.floor((pts.length - 1) / 2), "middle"], [pts.length - 1, "end"]].forEach(([i, a]) =>
+    s += `<text x="${x(i)}" y="${H - 4}" fill="var(--mute)" font-size="19" text-anchor="${a}">${esc(pts[i][0])}</text>`);
   (opts.marks || []).forEach(m => { if (m.i < 0) return; const cx = x(m.i), cy = y(pts[m.i][1]);
-    s += `<g ${m.onclick ? `onclick="${m.onclick}" style="cursor:pointer"` : ""}><circle cx="${cx}" cy="${cy}" r="${m.onclick ? 7 : 6}" fill="${m.color}" stroke="#0b0e13" stroke-width="2"/>`
-       + (m.label ? `<text x="${cx}" y="${cy - 11}" fill="${m.color}" font-size="11" text-anchor="middle" font-weight="700">${esc(m.label)}</text>` : "") + `</g>`; });
+    s += `<g ${m.onclick ? `onclick="${m.onclick}" style="cursor:pointer"` : ""}><circle cx="${cx}" cy="${cy}" r="${m.onclick ? 10 : 8}" fill="${m.color}" stroke="#0b0e13" stroke-width="3"/>`
+       + (m.label ? `<text x="${cx}" y="${cy - 15}" fill="${m.color}" font-size="18" text-anchor="${cx > W - 50 ? "end" : cx < 50 ? "start" : "middle"}" font-weight="700">${esc(m.label)}</text>` : "") + `</g>`; });
+  s += `<g class="scrub" style="display:none;pointer-events:none"><line y1="${pt}" y2="${H - pb}" stroke="#e8edf4" stroke-opacity=".5" stroke-dasharray="3 3"/>
+    <circle r="9" fill="#e8edf4" stroke="#0b0e13" stroke-width="3"/><rect rx="10" height="66" fill="#0f141c" stroke="#3a4352" stroke-width="2"/>
+    <text class="t1" font-size="27" font-weight="700" fill="#e8edf4"></text><text class="t2" font-size="19" fill="#8a94a6"></text></g>`;
   return s + "</svg>";
 }
+function bindCharts(root) {
+  (root || document).querySelectorAll("svg.chart").forEach(svg => {
+    const c = CH[svg.id]; if (!c || svg.dataset.bound) return; svg.dataset.bound = 1;
+    const g = svg.querySelector(".scrub"), n = c.pts.length;
+    const show = ev => {
+      const r = svg.getBoundingClientRect(), xv = (ev.clientX - r.left) / r.width * c.W;
+      const i = Math.max(0, Math.min(n - 1, Math.round((xv - c.pl) / (c.W - c.pl - c.pr) * (n - 1))));
+      const v = c.pts[i][1], cx = c.pl + i / (n - 1) * (c.W - c.pl - c.pr), cy = c.pt + (c.hi - v) / (c.hi - c.lo) * (c.H - c.pt - c.pb);
+      const t1 = c.fmt(v), t2 = c.full[i], w = Math.max(t1.length * 16, t2.length * 10.5) + 28;
+      const bx = Math.min(Math.max(cx - w / 2, 2), c.W - w - 2), by = cy - 84 < 2 ? cy + 18 : cy - 84;
+      g.style.display = "";
+      g.querySelector("line").setAttribute("x1", cx); g.querySelector("line").setAttribute("x2", cx);
+      const ci = g.querySelector("circle"); ci.setAttribute("cx", cx); ci.setAttribute("cy", cy);
+      const re = g.querySelector("rect"); re.setAttribute("x", bx); re.setAttribute("y", by); re.setAttribute("width", w);
+      const a = g.querySelector(".t1"); a.setAttribute("x", bx + 14); a.setAttribute("y", by + 30); a.textContent = t1;
+      const b = g.querySelector(".t2"); b.setAttribute("x", bx + 14); b.setAttribute("y", by + 55); b.textContent = t2;
+    };
+    const hide = () => { g.style.display = "none"; };
+    let holdTimer = null, holding = false;
+    svg.addEventListener("pointerdown", ev => {
+      if (ev.pointerType === "mouse") { show(ev); return; }
+      holdTimer = setTimeout(() => { holding = true; show(ev); }, 180);   // press and hold on phones
+    });
+    svg.addEventListener("pointermove", ev => { if (ev.pointerType === "mouse" || holding) show(ev); });
+    svg.addEventListener("touchmove", ev => { if (holding) ev.preventDefault(); }, {passive: false});
+    const end = () => { clearTimeout(holdTimer); holding = false; hide(); };
+    ["pointerup", "pointercancel", "pointerleave"].forEach(t => svg.addEventListener(t, end));
+    svg.addEventListener("contextmenu", ev => ev.preventDefault());
+  });
+}
 
+function modeBar() {
+  const rogue = D.mode === "rogue";
+  const issue = want => `https://github.com/${D.repo}/issues/new?title=${want}&body=${encodeURIComponent(want === "ROGUE"
+    ? "Switch Gwolf to rogue mode. (Tap Submit. Gwolf switches within about a minute while he's working, or at his next start.)"
+    : "Switch Gwolf back to normal mode. (Tap Submit.)")}`;
+  return `<div class="card" style="display:flex;align-items:center;justify-content:space-between;gap:12px;${rogue ? "border-color:#ef4f5a;background:#1f1215" : ""}">
+    <div><div style="font-weight:700;font-size:16px">${rogue ? "😈 Rogue mode" : "😇 Normal mode"}</div>
+      <div class="mute small">${rogue ? "Bigger bets (~3%/trade), up to 6% daily loss, buys into weak markets. Stop losses stay on."
+        : "Careful: ~1% per trade, 2% daily loss limit, 10% cash cushion."}</div></div>
+    <a href="${issue(rogue ? "NORMAL" : "ROGUE")}" target="_blank" rel="noopener" style="flex:none;text-decoration:none;padding:10px 14px;border-radius:12px;font-weight:700;
+      ${rogue ? "background:#2a3446;color:#e8edf4" : "background:#ef4f5a;color:#fff"}">${rogue ? "Back to normal" : "Go rogue"}</a></div>`;
+}
 function header() {
   const bt = D.title !== "Lifeline";
   const pnl = D.equity - D.lifeline, ret = pnl / D.lifeline * 100;
   return `<h1 style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><img src="favicon.svg" alt="" width="34" height="34" style="border-radius:9px"><span>${esc(D.title).replace("Lifeline", 'Life<span style="color:var(--win)">line</span>')}</span> <span class="mute small">${bt ? "replay of past real days" : "paper trading · real market"}</span></h1>
   <div class="mute small">${bt ? "First day " : "Started "}${esc(D.born || "—")} · <span id="upd">${LIVE ? "" : "updated " + esc(D.updated)}</span> · <a href="${bt ? "index.html" : "backtest.html"}">${bt ? "← live bot" : "backtest →"}</a></div>
   ${D.note ? `<div class="card" style="font-size:14px">${esc(D.note)}</div>` : ""}
+  ${bt ? "" : modeBar()}
   ${D.alive ? "" : `<div class="card" style="border-color:var(--loss)"><b class="loss">Stopped trading</b> <span class="mute small">on ${esc(D.died)} after losing half its money.</span></div>`}
   <div class="card"><div class="stats">
     <div class="stat"><div class="l">Money</div><div class="v">${money(D.equity)}</div></div>
@@ -175,6 +230,7 @@ function worker() {
       <rect x="46" y="124" width="40" height="10" rx="5" fill="#2b3a5a"/><rect x="80" y="124" width="9" height="26" rx="4" fill="#2b3a5a"/>
       <g transform="translate(48,${mode === "sleep" ? 70 : 64})">
         <circle r="17" fill="#f1c7a0"/><path d="M-17 -3 Q-16 -20 0 -19 Q16 -20 17 -4 Q10 -12 0 -11 Q-10 -12 -17 -3Z" fill="#2a2018"/>
+        ${D.mode === "rogue" ? '<path d="M-17.5 -6 Q0 -13 17.5 -7 L17.5 -2 Q0 -8 -17.5 -1Z" fill="#e0353f"/><path d="M-17 -4 l-9 -4 l2 7z" fill="#e0353f"/><path d="M3 -6 l6 3 M12 -4 l5 -2" stroke="#2a2018" stroke-width="1.6" stroke-linecap="round"/>' : ""}
         ${mode === "sleep" ? '<path d="M1 -1 h6 M10 -1 h5" stroke="#2a2018" stroke-width="2" stroke-linecap="round"/>'
           : `<g class="eyes"><circle cx="5" cy="-1" r="2" fill="#2a2018"/><circle cx="12" cy="-1" r="2" fill="#2a2018"/></g>`}
         <path d="${mouth}" transform="translate(8,4)" fill="none" stroke="#2a2018" stroke-width="1.8" stroke-linecap="round"/>
@@ -185,15 +241,17 @@ function worker() {
     </g>
     ${mode === "sleep" ? '<g fill="#8a94a6" font-weight="700"><text class="zz" x="66" y="48" font-size="12">z</text><text class="zz" x="72" y="40" font-size="15" style="animation-delay:.8s">z</text><text class="zz" x="78" y="32" font-size="18" style="animation-delay:1.6s">Z</text></g>' : ""}
   </svg>
-  <div style="flex:1"><div class="mute small" style="margin-bottom:5px"><b style="color:var(--text);font-size:15px">Gwolf</b> · ${mode === "work" ? "🟢 Working" : mode === "sleep" ? "🌙 Off the clock" : "⚫ Stopped"}${mode === "work" ? ` · watching ${D.watch.length} stocks · ${D.open.length} open` : ""}</div>
+  <div style="flex:1"><div class="mute small" style="margin-bottom:5px"><b style="color:var(--text);font-size:15px">Gwolf</b>${D.mode === "rogue" ? ' <span style="color:#ef4f5a;font-weight:700">😈 ROGUE</span>' : ""} · ${mode === "work" ? "🟢 Working" : mode === "sleep" ? "🌙 Off the clock" : "⚫ Stopped"}${mode === "work" ? ` · watching ${D.watch.length} stocks · ${D.open.length} open` : ""}</div>
     <div class="bubble">${esc(say)}</div></div>
   </div></div>`;
 }
 function moneyChart() {
-  const pts = D.curve.map(c => [c[0].slice(5, 10), c[1]]);
+  const nice = t => { const dt = new Date(t.replace(" ", "T")); return isNaN(dt) ? t : dt.toLocaleString("en-US", {month: "short", day: "numeric", hour: "numeric", minute: "2-digit"}); };
+  const pts = D.curve.map(c => [new Date(c[0].replace(" ", "T")).toLocaleDateString("en-US", {month: "short", day: "numeric"}), c[1]]);
   const marks = D.trades.map(t => ({i: D.curve.findIndex(c => c[0] >= t.exit_time), color: t.pnl >= 0 ? "var(--win)" : "var(--loss)", onclick: `openTrade(${t.id})`}));
-  return `<div class="card"><b>Money over time</b> <span class="mute small">· tap a dot to see that trade</span>
-  ${lineChart(pts, {color: D.equity >= D.lifeline ? "var(--win)" : "var(--loss)", marks, lines: [{v: D.lifeline, color: "#5b6577", label: "start"}]})}</div>`;
+  return `<div class="card"><b>Money over time</b> <span class="mute small">· hold the line to see the money · tap a dot for that trade</span>
+  ${lineChart(pts, {color: D.equity >= D.lifeline ? "var(--win)" : "var(--loss)", marks, full: D.curve.map(c => nice(c[0])),
+     lines: [{v: D.lifeline, color: "#5b6577", label: "start $" + Math.round(D.lifeline).toLocaleString()}]})}</div>`;
 }
 
 function filtered() {
@@ -242,7 +300,7 @@ function tabOpen() {
   if (D.watch.length) s += `<div class="mute small" style="margin:14px 4px 4px">Watching today: ${D.watch.map(w => esc(w) + (D.scanned[w] ? "*" : "")).join(", ")}${Object.keys(D.scanned).length ? " <br>* found by scanning for unusual activity" : ""}</div>`;
   return s;
 }
-const ICON = {buy: "🟢", win: "✅", loss: "🔻", think: "💭", news: "📰", scan: "🔭", status: "📊", birth: "🚀", death: "🛑", congress: "🏛️", learn: "🧠", error: "⚠️"};
+const ICON = {buy: "🟢", win: "✅", loss: "🔻", think: "💭", news: "📰", scan: "🔭", status: "📊", birth: "🚀", death: "🛑", congress: "🏛️", learn: "🧠", mode: "🎛️", error: "⚠️"};
 function tabCongress() {
   const picks = Object.entries(D.scanned).filter(([, v]) => v.startsWith("Congress"));
   let s = `<div class="mute small" style="margin:0 4px 8px">Stock trades House members disclosed. They can report up to 45 days late, so Lifeline only <b>watches</b> what they bought and trades it only if its own rules fire.${D.congress_checked ? " Last checked " + esc(D.congress_checked) + "." : ""}</div>`;
@@ -269,6 +327,7 @@ function render() {
     .filter(([k]) => D.title === "Lifeline" || !["open", "congress"].includes(k));
   const body = {trades: tabTrades, days: tabDays, stocks: tabStocks, open: tabOpen, congress: tabCongress, log: tabLog}[view.tab]();
   $("#app").innerHTML = header() + worker() + moneyChart() + `<div class="tabs">${tabs.map(([k, l]) => `<span class="tab ${view.tab === k ? "on" : ""}" onclick="view.tab='${k}';render()">${l}</span>`).join("")}</div><div class="card">${body}</div>`;
+  bindCharts($("#app"));
 }
 function setV(k, v) { view[k] = v; render(); }
 function closeM() { $("#modal").classList.remove("on"); }
@@ -289,7 +348,7 @@ function openTrade(id) {
   $("#sheet").innerHTML = `<span class="close" onclick="closeM()">×</span>
     <div><span class="sym" style="font-size:22px">${esc(t.sym)}</span><span class="badge b-${t.kind}">${t.kind === "day" ? "day trade" : "long hold"}</span></div>
     <div class="${cls(t.pnl)}" style="font-size:30px;font-weight:800;margin-top:4px">${money(t.pnl, 1)} <span style="font-size:16px">(${t.pnl_pct > 0 ? "+" : ""}${t.pnl_pct}%)</span></div>
-    ${lineChart(pts, {h: 250, lines, marks, color: "#c9d3e3"})}
+    ${lineChart(pts, {h: 320, lines, marks, color: "#c9d3e3", fmt: v => "$" + v.toFixed(2)})}
     <div class="grid">
       <div><b>Bought</b>${t.qty} @ $${t.entry.toFixed(2)}<br><span class="mute small">${esc(t.entry_time)}</span></div>
       <div><b>Sold</b>${t.qty} @ $${t.exit.toFixed(2)}<br><span class="mute small">${esc(t.exit_time)}</span></div>
@@ -301,6 +360,7 @@ function openTrade(id) {
     ${oddsBox(t.odds)}
     ${news ? `<div class="mute small" style="margin-top:10px">News it read</div>${news}` : ""}`;
   $("#modal").classList.add("on");
+  bindCharts($("#sheet"));
 }
 function openPos(i) {
   const p = D.open[i];
@@ -318,7 +378,7 @@ function openPos(i) {
 function applyLive(s) {
   if (!s || !s.t) return;
   LIVE = s;
-  D.equity = s.equity; D.alive = s.alive; D.open = s.open || []; D.watch = s.watch || D.watch;
+  D.equity = s.equity; D.alive = s.alive; if (s.mode) D.mode = s.mode; D.open = s.open || []; D.watch = s.watch || D.watch;
   const seen = new Set(D.log.map(e => e.t + e.text));
   (s.log || []).forEach(e => { if (!seen.has(e.t + e.text)) D.log.push(e); });
   const ids = new Set(D.trades.map(t => t.id));

@@ -19,6 +19,10 @@ The more money it has lost, the smaller it bets. If it ever loses half, it sells
   they bought. Their filings arrive up to 45 days late, so it only trades those stocks if its own rules fire.
 - **Backtest**: Actions tab → **Backtest** → Run workflow. Replays the strategy on past real days and puts the
   results at `<your site>/backtest.html`, next to what just holding SPY would have done.
+- **Rogue mode**: tap **Go rogue** on the dashboard → GitHub opens a pre-filled post → tap **Submit**. Gwolf switches
+  within about a minute (or at his next start): ~3% risk per trade, up to 50% in one trade, up to 6% daily loss,
+  buys even when the market is weak. Stop losses and the death line stay on. Tap **Back to normal** the same way.
+  Only you (the repo owner/members) can flip it. Backtest it first: Actions → Backtest → tick "rogue".
 - **Long holds** (optional): near the close it can hold up to 2 ETFs in strong 3-month uptrends, capped at 40% of
   its money, with an 8% stop loss.
 - **Safety rules**: ~1% max loss per trade, max 25% in one day trade, stops for the day if down 2%, won't buy when
