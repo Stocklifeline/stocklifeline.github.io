@@ -98,7 +98,56 @@ def orb_signal(b5, i):
     if (c - stop) / c < 0.002:
         return None
     return {"entry": c, "stop": stop, "target": c + (c - stop) * config.REWARD_RISK,
-            "or_high": orh, "or_low": orl, "vwap": vw}
+            "or_high": orh, "or_low": orl, "vwap": vw, "setup": "orb", "name": "opening-range breakout",
+            "desc": f"5-minute candle closed above its opening-range high (${orh:.2f})"}
+
+
+def flag_signal(b5, i):
+    """Bull flag: a sharp rise (the pole), a short tight pause that holds most of the gain (the flag),
+    then the first 5-minute close above the top of the pause."""
+    m = minute_of(b5[i]["t"])
+    if m < 30 or m > minute_of_hm(config.NO_NEW_TRADES_AFTER) or i < 10:
+        return None
+    atr = sum(b["h"] - b["l"] for b in b5[:i]) / i
+    if atr <= 0:
+        return None
+    c = b5[i]["c"]
+    for f in (3, 4, 5):
+        if i - f - 4 < 0:
+            continue
+        flag, pole = b5[i - f:i], b5[i - f - 4:i - f]
+        p_lo, p_hi = min(b["l"] for b in pole), max(b["h"] for b in pole)
+        gain = p_hi - p_lo
+        if gain < 3 * atr or pole[-1]["c"] < p_lo + 0.7 * gain:
+            continue
+        f_hi, f_lo = max(b["h"] for b in flag), min(b["l"] for b in flag)
+        if f_hi > p_hi * 1.001 or f_lo < p_hi - 0.5 * gain or (f_hi - f_lo) > 0.6 * gain:
+            continue
+        if not (c > f_hi and b5[i - 1]["c"] <= f_hi and c <= f_hi * 1.01):
+            continue
+        vw = vwap(b5[:i + 1])
+        if c <= vw:
+            continue
+        stop = max(f_lo, c * 0.975)
+        if (c - stop) / c < 0.002:
+            continue
+        return {"entry": c, "stop": stop, "target": c + (c - stop) * config.REWARD_RISK,
+                "or_high": f_hi, "or_low": f_lo, "vwap": vw, "setup": "flag", "name": "bull flag",
+                "desc": f"Bull flag: jumped {gain / p_lo:.1%} in 20 minutes, paused tightly, then a 5-minute candle closed above the pause (${f_hi:.2f})"}
+    return None
+
+
+SETUPS = {"orb": orb_signal, "flag": flag_signal}
+
+
+def signals(b5, i):
+    """Every setup that fires on candle i."""
+    out = []
+    for fn in SETUPS.values():
+        s = fn(b5, i)
+        if s:
+            out.append(s)
+    return out
 
 
 def minute_of_hm(s):
@@ -123,20 +172,24 @@ def simulate_exit(b5, i, entry, stop, target):
 
 
 def history(sessions):
-    """Every past day the rule fired on this stock, and what happened."""
+    """Every past day each setup fired on this stock (first time per setup per day), and what happened."""
     results = []
     for day in sorted(sessions):
         b5 = sessions[day]
+        seen = set()
         for i in range(len(b5)):
-            s = orb_signal(b5, i)
-            if s:
+            for s in signals(b5, i):
+                if s["setup"] in seen:
+                    continue
+                seen.add(s["setup"])
                 r, how, _, _ = simulate_exit(b5, i, s["entry"], s["stop"], s["target"])
-                results.append({"day": day, "r": round(r, 3), "how": how})
-                break
+                results.append({"day": day, "r": round(r, 3), "how": how, "setup": s["setup"]})
     return results
 
 
-def summarize(results):
+def summarize(results, setup=None):
+    if setup:
+        results = [x for x in results if x.get("setup", "orb") == setup]
     n = len(results)
     if not n:
         return {"n": 0, "wins": 0, "stops": 0, "closes": 0, "win_pct": 0.0, "avg_r": 0.0}
@@ -180,7 +233,7 @@ def monte_carlo(sessions, after_minute, entry, stop, target, runs=2000, seed=Non
             "open_pct": round(100 * (runs - hit_t - hit_s) / runs, 1), "avg_r": round(sum(rs) / runs, 3)}
 
 
-def verdict(sym_stats, pooled_stats):
+def verdict(sym_stats, pooled_stats, name="setup"):
     """Decides whether history supports taking the trade. Returns (ok, stats_used, scope, text)."""
     if sym_stats["n"] >= config.TM_MIN_SAMPLES:
         st, scope = sym_stats, "this stock"
@@ -188,6 +241,6 @@ def verdict(sym_stats, pooled_stats):
         st, scope = pooled_stats, "all watched stocks"
     else:
         return True, sym_stats, "not enough history", "Not enough past signals to judge yet."
-    text = (f"Past {config.TM_LOOKBACK_DAYS} days on {scope}: fired {st['n']}x, {st['wins']} hit target, "
+    text = (f"Time Machine ({name}), past {config.TM_LOOKBACK_DAYS} days on {scope}: fired {st['n']}x, {st['wins']} hit target, "
             f"{st['stops']} hit stop, avg {st['avg_r']:+.2f}R per trade.")
     return st["avg_r"] >= config.TM_MIN_AVG_R, st, scope, text

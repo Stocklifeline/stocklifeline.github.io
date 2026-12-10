@@ -27,15 +27,15 @@ SCAN_MOVERS = True       # also hunt the day's most-active stocks and biggest mo
 MAX_SCANNED = 20         # how many scanned stocks it adds to the watchlist each day
 MIN_PRICE = 10           # ignore cheap/penny stocks
 OPENING_RANGE_MIN = 15   # watches the first 15 minutes before trading
-RISK_PER_TRADE = 0.01    # at full health, a losing trade costs at most ~1% of its money
+RISK_PER_TRADE = 0.0075  # a losing trade costs at most ~0.75% of its money
 REWARD_RISK = 2.0        # aims to make 2x what it's risking
 MAX_POSITION = 0.25      # never puts more than 25% of its money in one day trade
-MAX_OPEN_DAY = 3
-MAX_DAY_TRADES = 6       # per day
-NO_NEW_TRADES_AFTER = "14:30"
+MAX_OPEN_DAY = 4
+MAX_DAY_TRADES = 10      # per day
+NO_NEW_TRADES_AFTER = "15:00"
 FLATTEN_AT = "15:50"
-DAILY_LOSS_LIMIT = 0.02  # down 2% on the day -> closes everything, done for the day
-MIN_RVOL = 1.3           # needs above-normal volume (signs of big money moving the stock)
+DAILY_LOSS_LIMIT = 0.025 # down 2.5% on day trades -> closes them, done for the day
+MIN_RVOL = 1.2           # needs above-normal volume (signs of big money moving the stock)
 
 # ---------- Time Machine (checks the odds before every day trade)
 TM_LOOKBACK_DAYS = 60    # past trading sessions it studies for each stock
@@ -86,7 +86,8 @@ ROGUE = {
     "SWING_MAX": 0.60,
     "DRAWDOWN_HALF_AT": 0.40,    # barely shrinks bets after a dip
 }
-MARKET_FILTER = True             # normal mode: no buying when SPY is below its daily average
+MARKET_FILTER = True             # normal mode: no buying when SPY is clearly below its daily average
+MARKET_FILTER_MARGIN = 0.0025    # "clearly" = more than 0.25% below it
 GITHUB_REPO = os.environ.get("GITHUB_REPOSITORY", "Stocklifeline/stocklifeline.github.io")
 GITHUB_TOKEN = os.environ.get("GH_TOKEN", "")
 

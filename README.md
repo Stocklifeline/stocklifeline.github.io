@@ -6,7 +6,7 @@ An AI trader that lives on its money. It trades a **paper** (pretend-money) Alpa
 The more money it has lost, the smaller it bets. If it ever loses half, it sells everything and stops for good.
 
 ## What it does
-- **Day trades** (main job): watches the first 15 minutes, then buys stocks that break out of that range
+- **Day trades** (main job), two setups. *Opening-range breakout*: watches the first 15 minutes, then buys stocks that break out of that range. *Bull flag*: a sharp jump, a short tight pause, then a break above the pause (any time of day). It buys stocks
   on unusually heavy volume (a sign of big money moving in), above VWAP, with no bad news. Every trade has a stop loss
   and a 2× profit target. Once a trade is up 1× its risk, the stop moves to breakeven. Everything is sold by 3:50pm.
 - **Scans the market** every 30 min for the most-active stocks and biggest movers and adds the best ones to its watchlist.

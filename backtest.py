@@ -46,12 +46,12 @@ def run(days):
         past = all_days[max(0, di - config.TM_LOOKBACK_DAYS):di]
         # Time Machine stats from days before this one only
         results = {s: tm.history({x: S[s][x] for x in past if x in S[s]}) for s in syms}
-        pooled = tm.summarize([r for v in results.values() for r in v])
+        pooled_all = [r for v in results.values() for r in v]
         avgvol = {}
         for s in syms:
             prev = [x for x in all_days[max(0, di - 20):di] if x in S[s]]
             avgvol[s] = sum(sum(bb["v"] for bb in S[s][x]) for x in prev) / len(prev) if prev else 0
-        day_start, traded, opened, halted = eq, set(), {}, False
+        day_start, traded, opened, halted, ntr = eq, set(), {}, False, 0
         st["days"][d] = {"start": round(eq, 2), "end": None, "pnl": 0.0}
         peak = max(peak, eq)
         dd_factor = max(0.5, 1 - 0.5 * (1 - eq / peak) / config.DRAWDOWN_HALF_AT)
@@ -101,25 +101,27 @@ def run(days):
                 log(d, "death", f"Lost half its money. Stopped for good with ${eq:,.2f}.")
                 break
             # ---- look for entries on this candle's close
-            if halted or len(opened) >= config.MAX_OPEN_DAY or len(traded) >= config.MAX_DAY_TRADES:
+            if halted or len(opened) >= config.MAX_OPEN_DAY or ntr >= config.MAX_DAY_TRADES:
                 continue
             spy = S["SPY"].get(d, [])[:k + 1]
-            if config.MARKET_FILTER and len(spy) == k + 1 and spy[-1]["c"] < tm.vwap(spy):
+            if config.MARKET_FILTER and len(spy) == k + 1 and spy[-1]["c"] < tm.vwap(spy) * (1 - config.MARKET_FILTER_MARGIN):
                 continue
             cands = []
             for s in config.DAY_WATCHLIST:
                 bars = S[s].get(d, [])
-                if s in traded or s in opened or k >= len(bars):
+                if s in opened or k >= len(bars):
                     continue
-                sig = tm.orb_signal(bars, k)
-                if not sig or (sig["target"] - sig["entry"]) / sig["entry"] < config.MIN_TARGET_PCT:
+                sig = next((x for x in tm.signals(bars, k) if f"{s}/{x['setup']}" not in traded
+                            and (x["target"] - x["entry"]) / x["entry"] >= config.MIN_TARGET_PCT), None)
+                if not sig:
                     continue
                 elapsed = max(0.05, (tm.minute_of(bars[k]["t"]) + 5) / 390)
                 rvol = sum(x["v"] for x in bars[:k + 1]) / (avgvol[s] * elapsed) if avgvol[s] else 0
                 if rvol < config.MIN_RVOL:
                     continue
-                traded.add(s)
-                ok, stt, scope, text = tm.verdict(tm.summarize(results[s]), pooled)
+                traded.add(f"{s}/{sig['setup']}")
+                ok, stt, scope, text = tm.verdict(tm.summarize(results[s], sig["setup"]),
+                                                  tm.summarize(pooled_all, sig["setup"]), sig["name"])
                 if not ok:
                     continue
                 cands.append((rvol + stt["avg_r"], s, sig, rvol, {"history": stt, "scope": scope, "text": text, "sim": None}))
@@ -142,8 +144,8 @@ def run(days):
                 opened[s] = {"i": k, "qty": dollars / entry, "entry": entry, "stop": sig["stop"], "init_stop": sig["stop"],
                              "target": entry + per * config.REWARD_RISK, "be": False, "odds": odds,
                              "levels": {"or_high": sig["or_high"], "or_low": sig["or_low"], "vwap": round(sig["vwap"], 4)},
-                             "why": (f"5-minute candle closed above its opening-range high (${sig['or_high']:.2f}) on "
-                                     f"{rvol:.1f}x normal volume, above VWAP ${sig['vwap']:.2f}. {odds['text']}")}
+                             "why": (f"{sig['desc']} on {rvol:.1f}x normal volume, above VWAP ${sig['vwap']:.2f}. {odds['text']}")}
+                ntr += 1
         for s in list(opened):   # anything still open (missing candles) closes at its last candle
             close(s, len(S[s][d]) - 1, S[s][d][-1]["c"], "End of day: closed before the bell.")
         st["days"][d]["end"] = round(eq, 2)

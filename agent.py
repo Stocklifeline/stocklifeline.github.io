@@ -68,7 +68,7 @@ class Trader:
         self.minute = {}     # sym -> list of today's 1-min bars
         self.avg_vol = {}    # sym -> average daily volume (last 20 days)
         self.hist = {}       # sym -> Time Machine history (past sessions + results)
-        self.pooled = timemachine.summarize([])
+        self.pooled_results = []
         self.last_news = self.last_scan = self.last_curve = self.last_sync = 0.0
         self.now = datetime.now(ET)
         self.close_min = 390  # minutes after 9:30 that the market closes (less on half days)
@@ -368,14 +368,14 @@ class Trader:
         day = self.s["day"]
         open_day = [p for p in self.s["open"].values() if p["kind"] == "day"]
         if (day["halted"] or minute < config.OPENING_RANGE_MIN or minute > self.last_entry_min()
-                or len(open_day) >= config.MAX_OPEN_DAY or len(day["traded"]) >= config.MAX_DAY_TRADES
+                or len(open_day) >= config.MAX_OPEN_DAY or day.get("n_trades", 0) >= config.MAX_DAY_TRADES
                 or self.caution() <= 0):
             return
         spy = self.snapshot("SPY")
-        if config.MARKET_FILTER and spy and spy["close"] < spy["vwap"]:
+        if config.MARKET_FILTER and spy and spy["close"] < spy["vwap"] * (1 - config.MARKET_FILTER_MARGIN):
             if time.time() - day["weak_logged"] > 1800:
                 day["weak_logged"] = time.time()
-                self.log("think", "Overall market (SPY) is below its average price for the day. Not buying into weakness.")
+                self.log("think", "Overall market (SPY) is clearly below its average price for the day. Not buying into weakness.")
             return
         if self.bad_hour(self.now.hour):
             if not day.get(f"badhour{self.now.hour}"):
@@ -387,27 +387,36 @@ class Trader:
             return
         cands = []
         for sym in day["watch"]:
-            if sym in day["traded"] or f"day:{sym}" in self.s["open"] or self.benched(sym):
+            if f"day:{sym}" in self.s["open"] or self.benched(sym):
                 continue
             b5 = timemachine.to_5min(self.minute.get(sym) or [], self.now)
             if not b5:
                 continue
-            sig = timemachine.orb_signal(b5, len(b5) - 1)
+            sig = None
+            for s in timemachine.signals(b5, len(b5) - 1):
+                key = f"{sym}/{s['setup']}"
+                if key in day["traded"]:
+                    continue
+                if (s["target"] - s["entry"]) / s["entry"] < config.MIN_TARGET_PCT:
+                    continue
+                sig = s
+                break
             if not sig:
                 continue
-            if (sig["target"] - sig["entry"]) / sig["entry"] < config.MIN_TARGET_PCT:
-                continue
+            key = f"{sym}/{sig['setup']}"
             snap = self.snapshot(sym)
             if not snap or snap["rvol"] < config.MIN_RVOL:
                 continue
             ns, arts = self.news.for_symbol(sym)
             if ns < 0:
                 continue
-            # --- Time Machine: does this exact rule actually work on this stock lately?
-            ok, st, scope, tm_text = timemachine.verdict(self.hist_stats(sym), self.pooled)
+            # --- Time Machine: does this exact setup actually work on this stock lately?
+            ok, st, scope, tm_text = timemachine.verdict(self.hist_stats(sym, sig["setup"]),
+                                                         timemachine.summarize(self.pooled_results, sig["setup"]),
+                                                         sig["name"])
             if not ok:
-                self.log("think", f"Time Machine said no to {sym}'s breakout. {tm_text}")
-                day["traded"].append(sym)   # one look per stock per day, same as in the history test
+                self.log("think", f"Time Machine said no to {sym}'s {sig['name']}. {tm_text}")
+                day["traded"].append(key)   # one look per setup per stock per day, same as in the history test
                 continue
             mc = timemachine.monte_carlo(self.hist.get(sym, {}).get("sessions", {}), timemachine.minute_of(b5[-1]["t"]),
                                          sig["entry"], sig["stop"], sig["target"], runs=config.TM_SIM_RUNS)
@@ -425,7 +434,7 @@ class Trader:
             if twin:
                 self.log("think", f"Skipped {sym}: it moves almost exactly like {twin}, which I already hold. "
                                   f"That would be one big bet, not two.")
-                day["traded"].append(sym)
+                day["traded"].append(f"{sym}/{sig['setup']}")
                 continue
             # --- daily risk budget: all open stops together can't push today past the loss limit
             budget = self.risk_budget_left()
@@ -446,13 +455,14 @@ class Trader:
             sim_txt = (f" Simulation (2,000 replays of today): target first {sim['target_pct']}%, stop first "
                        f"{sim['stop_pct']}%." if sim else "")
             budget_txt = f" Risking ${min(dollars / sig['entry'] * per_share, risk_dollars):,.2f} of today's ${budget:,.2f} risk budget."
-            why = (f"5-minute candle closed above its opening-range high (${sig['or_high']:.2f}) on {snap['rvol']:.1f}x "
-                   f"normal volume (big money moving it), above VWAP ${sig['vwap']:.2f}.{news_txt} {odds['text']}{sim_txt}{budget_txt}")
+            why = (f"{sig['desc']} on {snap['rvol']:.1f}x normal volume (big money moving it), above VWAP "
+                   f"${sig['vwap']:.2f}.{news_txt} {odds['text']}{sim_txt}{budget_txt}")
             levels = {"or_high": sig["or_high"], "or_low": sig["or_low"], "vwap": round(sig["vwap"], 4)}
             if self.open_trade("day", sym, dollars, self.price(sym) or sig["entry"], why, stop=sig["stop"],
                                news=[{"h": a["headline"], "s": a["score"], "u": a["url"]} for a in arts[:3]],
                                levels=levels, odds=odds):
-                day["traded"].append(sym)
+                day["traded"].append(f"{sym}/{sig['setup']}")
+                day["n_trades"] = day.get("n_trades", 0) + 1
 
     # ---------------------------------------------------------------- Time Machine history
     def load_history(self, syms):
@@ -471,8 +481,7 @@ class Trader:
             keep = sorted(sess)[-config.TM_LOOKBACK_DAYS:]
             sess = {d: sess[d] for d in keep}
             self.hist[s] = {"sessions": sess, "results": timemachine.history(sess)}
-        allres = [r for h in self.hist.values() for r in h["results"]]
-        self.pooled = timemachine.summarize(allres)
+        self.pooled_results = [r for h in self.hist.values() for r in h["results"]]
 
     def risk_budget_left(self):
         """Today's loss limit minus losses already taken minus what open day trades could still lose."""
@@ -496,8 +505,8 @@ class Trader:
         va, vb = sum((x - ma) ** 2 for x in ra), sum((y - mb) ** 2 for y in rb)
         return cov / (va * vb) ** 0.5 if va and vb else 0.0
 
-    def hist_stats(self, sym):
-        return timemachine.summarize(self.hist.get(sym, {}).get("results", []))
+    def hist_stats(self, sym, setup="orb"):
+        return timemachine.summarize(self.hist.get(sym, {}).get("results", []), setup)
 
     def check_daily_loss(self):
         day = self.s["day"]
