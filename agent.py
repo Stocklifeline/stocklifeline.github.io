@@ -610,15 +610,36 @@ class Trader:
         self.add_curve()
 
 
-def git_sync():
+def _git(*args):
+    return subprocess.run(["git", *args], capture_output=True, text=True)
+
+
+def git_sync(state=None):
+    """Saves memory + dashboard to GitHub. If someone else changed the repo meanwhile, the bot's own
+    files always win, and a stuck save can never block later saves."""
     try:
-        subprocess.run(["git", "add", config.STATE_FILE, config.DASHBOARD_FILE], check=False)
-        if subprocess.run(["git", "diff", "--cached", "--quiet"]).returncode:
-            subprocess.run(["git", "commit", "-qm", "Lifeline update"], check=False)
-            subprocess.run(["git", "pull", "-q", "--rebase"], check=False)
-            subprocess.run(["git", "push", "-q"], check=False)
+        if os.path.isdir(".git/rebase-merge") or os.path.isdir(".git/rebase-apply"):
+            _git("rebase", "--abort")
+        _git("add", config.STATE_FILE, config.DASHBOARD_FILE)
+        if _git("diff", "--cached", "--quiet").returncode:
+            _git("commit", "-qm", "Lifeline update")
+        for _ in range(3):
+            if _git("push", "-q").returncode == 0:
+                return
+            if _git("pull", "-q", "--rebase", "-X", "theirs").returncode != 0:
+                # fall back: take the latest code from GitHub, then re-write our own files on top
+                _git("rebase", "--abort")
+                _git("fetch", "-q", "origin")
+                br = _git("rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
+                _git("reset", "-q", "--hard", "origin/" + (br if br not in ("", "HEAD") else "main"))
+                if state is not None:
+                    save_state(state)
+                    dashboard.write(state, config.DASHBOARD_FILE)
+                _git("add", config.STATE_FILE, config.DASHBOARD_FILE)
+                _git("commit", "-qm", "Lifeline update")
+        print("git sync: couldn't push after 3 tries; will try again later", flush=True)
     except Exception as e:
-        print("git sync failed:", e)
+        print("git sync failed:", e, flush=True)
 
 
 def main():
@@ -686,7 +707,7 @@ def main():
         dashboard.write(state, config.DASHBOARD_FILE)
         if sync and time.time() - trader.last_sync > 900:
             trader.last_sync = time.time()
-            git_sync()
+            git_sync(state)
         live.publish(state)
         if not state["alive"]:
             break
@@ -712,7 +733,7 @@ def main():
     dashboard.write(state, config.DASHBOARD_FILE)
     live.publish(state, mode="sleep" if state["alive"] else "stopped")
     if sync:
-        git_sync()
+        git_sync(state)
 
 
 if __name__ == "__main__":
