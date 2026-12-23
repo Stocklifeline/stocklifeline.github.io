@@ -17,14 +17,30 @@ LIFELINE = 100_000       # paper dollars it's born with (the whole default Alpac
 DEATH_LINE = 0.50        # dies forever if its money falls to 50% of LIFELINE. Set 0.05 for "almost broke".
 
 # ---------- Day trading (all closed by 3:50pm, never held overnight)
-DAY_WATCHLIST = [        # big, heavily traded names (tight prices, lots of volume)
-    "SPY", "QQQ", "IWM", "DIA",
+DAY_WATCHLIST = [        # ~190 big, heavily traded names and funds (tight prices, lots of volume)
+    # index + sector funds
+    "SPY", "QQQ", "IWM", "DIA", "XLF", "XLE", "XLK", "XLV", "XLI", "XLY", "XLP", "XLU", "XLB", "XLRE", "XLC",
+    "SMH", "XBI", "KRE", "GLD", "SLV", "TLT", "HYG", "ARKK", "IBIT",
+    # tech + chips
     "AAPL", "MSFT", "NVDA", "AMD", "TSLA", "META", "AMZN", "GOOGL", "NFLX", "AVGO", "ORCL", "CRM", "ADBE",
-    "INTC", "MU", "QCOM", "TSM", "PLTR", "SMCI", "ARM", "SHOP", "UBER", "COIN", "HOOD", "MSTR", "SNOW",
-    "JPM", "BAC", "GS", "XOM", "CVX", "BA", "CAT", "DIS", "NKE", "WMT", "COST", "LLY", "UNH", "PFE", "MRNA",
-    "SOFI", "RIVN", "DKNG", "ABNB", "PYPL"]
+    "INTC", "MU", "QCOM", "TSM", "TXN", "AMAT", "LRCX", "KLAC", "MRVL", "ASML", "ON", "ARM", "SMCI", "DELL",
+    "HPQ", "CSCO", "IBM", "ANET", "SNPS", "CDNS", "NOW", "INTU", "ADSK", "WDAY", "TEAM", "PANW", "CRWD", "ZS",
+    "FTNT", "OKTA", "NET", "DDOG", "MDB", "SNOW", "PLTR", "SHOP", "UBER", "LYFT", "DASH", "ABNB", "SPOT",
+    "PINS", "SNAP", "RBLX", "U", "TTD", "APP", "TWLO", "ZM", "DOCU", "ROKU",
+    # money + crypto-linked
+    "JPM", "BAC", "GS", "MS", "WFC", "C", "SCHW", "AXP", "V", "MA", "PYPL", "SOFI", "BLK", "AFRM", "UPST",
+    "COIN", "HOOD", "MSTR", "MARA", "RIOT", "CLSK",
+    # energy + industrial
+    "XOM", "CVX", "COP", "OXY", "SLB", "HAL", "BA", "CAT", "DE", "GE", "HON", "LMT", "RTX", "UPS", "FDX",
+    # shoppers + travel
+    "DIS", "NKE", "WMT", "COST", "TGT", "HD", "LOW", "MCD", "SBUX", "CMG", "KO", "PEP", "PG", "LULU", "DKNG",
+    "RIVN", "LCID", "F", "GM", "CCL", "RCL", "AAL", "DAL", "UAL",
+    # health
+    "LLY", "UNH", "PFE", "MRNA", "JNJ", "ABBV", "MRK", "BMY", "GILD", "AMGN", "CVS", "ISRG", "VRTX", "REGN",
+    # phone + cable
+    "T", "VZ", "TMUS"]
 SCAN_MOVERS = True       # also hunt the day's most-active stocks and biggest movers
-MAX_SCANNED = 20         # how many scanned stocks it adds to the watchlist each day
+MAX_SCANNED = 40         # how many scanned stocks it adds to the watchlist each day
 MIN_PRICE = 10           # ignore cheap/penny stocks
 OPENING_RANGE_MIN = 15   # watches the first 15 minutes before trading
 RISK_PER_TRADE = 0.0075  # a losing trade costs at most ~0.75% of its money

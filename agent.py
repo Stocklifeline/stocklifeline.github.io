@@ -206,7 +206,7 @@ class Trader:
             return
         try:
             gainers = {s: (pct, px) for s, pct, px in self.b.movers(50)}
-            active = self.b.most_active(50)
+            active = self.b.most_active(100)
         except AlpacaError as e:
             self.log("think", f"Market scan failed: {e}")
             return
@@ -694,6 +694,15 @@ def main():
                 print(f"Market closed. Next open: {clock['next_open']}")
                 break
             print(f"Market opens in {wait / 60:.0f} min. Waiting...", flush=True)
+            if wait < 90 * 60 and not trader.hist:
+                # do the homework before the bell: study each stock's history so it's ready at 9:30
+                try:
+                    trader.now = datetime.now(ET)
+                    trader.load_avg_volume(config.DAY_WATCHLIST)
+                    trader.load_history(config.DAY_WATCHLIST)
+                    print(f"Studied {len(trader.hist)} stocks before the open.", flush=True)
+                except Exception as e:
+                    print(f"Pre-open study failed (will retry at the open): {e}", flush=True)
             time.sleep(min(wait + 5, 300))
             continue
         trader.close_min = mins_since_open(parse_t(clock["next_close"]).astimezone(ET))
